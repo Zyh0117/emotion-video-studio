@@ -49,13 +49,85 @@ python -m unittest discover -s tests                # 运行单元测试
 - FER+ 8 类表情识别 ONNX（~35 MB）
 - faster-whisper `small`（~480 MB，默认镜像 `hf-mirror.com`）
 
-## 配置大模型 API
+## API 说明与模型推荐
 
-网页右上角「设置」即可配置（预设包含 **阿里云百炼 Omni 推荐**、智谱 BigModel、Google Gemini、OpenAI、自定义）：
+本地阶段（人脸检测、认人、切镜、定格/片尾、Whisper 转写、FER+ 表情识别）**全部免费且离线运行**。只有「情绪标注与解说」这一步会调用你自己在设置页或 `config.local.json` 中配置的第三方 API（按各服务商计费，本项目不内置也不转发任何 Key）。
 
-1. 选择预设 → 填入 API Key → 点击「测试连接」。
-2. Key 默认仅保留在当前会话内存；勾选「保存 Key 到本机」才会写入 `config.local.json`（已被 `.gitignore` 忽略，**切勿提交到仓库**）。
-3. 命令行使用可复制 `config.example.json` 为 `config.local.json` 后填写，或通过环境变量 `STUDIO_API_KEY`、`STUDIO_LLM_BASE_URL`、`STUDIO_LLM_MODEL` 覆盖。
+### 为什么模型选择直接决定准确率？
+
+情感判断最关键的线索是**真实声音**（笑声、憋笑、叹气、反讽、音量骤升）。仅接收静态截图的视觉模型（VL）听不到音轨，只能靠画面 + 本地 ASR 推断，在游戏解说、吐槽、带梗视频上容易误判甚至脑补细节；而**原生音视频 Omni 模型**通过本项目的滑窗机制同时接收「真实 MP3 原音频 + 带时间戳高清帧」，准确率与性价比会有代差级提升。
+
+### 推荐模型及原因
+
+| 优先级 | 推荐模型 | 服务商 | 原音频 | 推荐原因与实测表现 |
+|---|---|---|---|---|
+| **首选** | **`qwen3.8-omni-flash`** | 阿里云百炼 | **支持（自动启用）** | **综合最准、最快、最省钱**。原音频+高清帧滑窗批处理，直接听清笑声/反讽/原话，绕开 Whisper 错字；4 分钟视频实测仅 `12` 次调用、`~56K+7K` Token、`0` 错误、`0` 敏感词拦截，比 `glm-4.6v` 省 **3.5×–5.7×** Token。小瑕疵：个别爆发词形容略偏戏剧化（可用「微调当前节点」修正）。 |
+| **备选** | `qwen3.5-omni-plus` | 阿里云百炼 | 支持（自动启用） | 语气理解细腻、同样原生听音，但实测在多帧 JSON 批处理下偶发漏听段落末尾台词，因此综合优先推荐 `qwen3.8-omni-flash`。 |
+| **国际备选** | `gemini-3.8-flash` | Google Gemini | 取决于端点兼容 | OpenAI 兼容端点可用；默认仅对 `*omni*` 模型自动开启原音频滑窗，如需强制尝试原音频可将 `llm.audio_mode` 设为 `on`（取决于兼容端点是否支持 `input_audio`）。 |
+| **次选（无音频）** | `glm-4.6v` / `qwen3-vl-plus` / `gpt-4.1-mini` | 智谱 / 百炼 / OpenAI | 不支持 | 纯图文模型，**听不到笑声和语气**。实测同一条 4 分钟视频上：`glm-4.6v` 易把看比赛误判成亲自操作、脑补细节、重叠时刻自洽率仅 `40.4%`，且易对游戏词（如「连杀/卧槽」）触发 `1301` 过滤（本项目已内置脱敏重试）；`qwen3-vl-plus` 在无音频测试中也出现明显画面/声音幻觉。仅建议已有对应额度时备用。 |
+| **不推荐主力** | `glm-4.6v-flash` 等免费/轻量视觉版 | 智谱等 | 不支持 | 免费/轻量视觉档限流严格（频繁 `HTTP 429`），微表情区分度弱，常重复套话，适合体验流程或低要求测试，不适合追求准确率。 |
+
+### 实测对比参考（同一条 4 分钟竖屏解说视频）
+
+| 指标 | `glm-4.6v` 均衡（52 帧） | `glm-4.6v` 密集（90 帧） | **`qwen3.8-omni-flash`（60 帧）** |
+|---|---:|---:|---:|
+| 调用次数 | `55` 次 | `93` 次 | **`12` 次（11 个原音频窗口 + 1 次总结）** |
+| Token（输入 + 输出） | `190K + 8.6K` | `321K + 11.7K` | **`56K + 7.1K`** |
+| 耗时（复用本地追踪） | `133.8s` | `162.3s` | **`105.0s`** |
+| 情绪种类 / 切换次数 | `9` 种 / `36` 次 | `8` 种 / `43` 次 | **`10` 种 / `52` 次** |
+| 场景识别 | 误判为「CSGO 亲自操作」 | 泛化描述 | **准确识别「《无畏契约》二路解说」与主播名** |
+| 错误 / `1301` 触发 | `0`（2 次脱敏救回） | `0`（1 次脱敏救回） | **`0`（零拦截）** |
+
+> 注：以上数据来自本机单条视频实测，仅作选型参考；不同视频题材与各平台后续模型迭代会导致具体耗时和计费略有差异。
+
+### 各服务商接口参数对照
+
+| 服务商预设 | `base_url` | `protocol` | 推荐 `model` | 建议模式 |
+|---|---|---|---|---|
+| **阿里云百炼（Omni 推荐）** | `https://dashscope.aliyuncs.com/compatible-mode/v1` | `openai` | `qwen3.8-omni-flash` | `audio_mode: auto` |
+| **智谱 BigModel** | `https://open.bigmodel.cn/api/paas/v4` | `openai` | `glm-4.6v` | `images: auto`, `audio_mode: auto`（自动走图文） |
+| **Google Gemini** | `https://generativelanguage.googleapis.com/v1beta/openai` | `openai` | `gemini-3.8-flash` | `images: auto`（视兼容端点支持情况） |
+| **OpenAI** | `https://api.openai.com/v1` | `openai` | `gpt-4.1-mini` | `images: auto` |
+| **Anthropic 兼容端点** | 填写服务商根地址（自动拼接 `/v1/messages`） | `anthropic` | 按服务商文档填写 | `images: auto`（不支持 MP3 `input_audio`） |
+
+### 配置方式
+
+**方式一：网页设置（推荐）**
+1. 打开 `http://127.0.0.1:8765` → 点击右上角「设置」。
+2. 在「预设」中选择 **阿里云百炼（Omni 推荐）**（或其他服务商）。
+3. 粘贴 API Key → 点击「测试连接」，显示 `✓` 后即可使用。
+4. Key 默认仅存放在当前会话内存；勾选「保存 Key 到本机」才会写入 `config.local.json`。
+
+**方式二：配置文件（命令行适用）**
+
+复制 `config.example.json` 为 `config.local.json` 并填入 Key（已被 `.gitignore` 忽略，**切勿提交到仓库**）：
+
+```json
+{
+  "llm": {
+    "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+    "model": "qwen3.8-omni-flash",
+    "protocol": "openai",
+    "api_key": "你的API_Key",
+    "audio_mode": "auto",
+    "images": "auto",
+    "temperature": 0.1,
+    "calibrate": false
+  }
+}
+```
+
+**方式三：环境变量临时覆盖（不落盘）**
+
+支持 `STUDIO_API_KEY`、`STUDIO_LLM_BASE_URL`、`STUDIO_LLM_MODEL`（优先级高于 `config.local.json`）。
+
+### 常见 API 报错排查
+
+- **`HTTP 401` / Key 无效**：确认 Key 与 `base_url` 所属平台一致（如百炼 `sk-ws-...` / `sk-...` 需配 DashScope 端点，智谱需配 BigModel 端点）。
+- **`HTTP 400 code 1301`（内容过滤）**：智谱等平台对游戏/吐槽词（如「连杀/卧槽」）较敏感，工具会自动脱敏重试；仍频繁触发建议切换百炼 `qwen3.8-omni-flash`。
+- **`HTTP 429`（限流 / 余额不足）**：检查账号余额或资源包；免费/flash 模型可将 `llm.concurrency` 设为 `1`。
+- **`Invalid video/audio` 或流式报错**：`qwen*-omni*` 自动走 `stream=true` + `enable_thinking=false`；如用自定义中转站不支持 `input_audio`，将「音视频模式」改为 `off` 即可退回经典逐帧模式。
+- **纯文本模型兼容**：即使填入不支持图片的纯文本模型，只要 `llm.images` 保持 `auto`，系统也会在运行前用色块探针自动降级为纯文本模式（使用本地 FER+ 表情、音高/能量韵律、语言线索与相对排名）。
 
 ### 关键配置项
 
