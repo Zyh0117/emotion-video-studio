@@ -1,0 +1,25 @@
+# Secrets & local state
+config.local.json
+.env
+.env.*
+
+# User media, caches & generated outputs
+input/
+jobs/
+output/
+work/
+_cdp_profile/
+.zcode/
+
+# Local models (downloaded automatically on first use)
+models/*.onnx
+models/*.part
+models/whisper/
+
+# Python & OS clutter
+__pycache__/
+*.py[cod]
+*.log
+.pytest_cache/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,2613 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>情绪观察台</title>
+<style>
+  :root {
+    --bg: #0b0d11;
+    --surface: #12151d;
+    --surface-2: #181c26;
+    --track: #202533;
+    --border: #252b3b;
+    --border-strong: #343d54;
+    --ink: #f1f5f9;
+    --ink-2: #b8c3d6;
+    --muted: #7f8ca3;
+    --accent: #ff4d7d;
+    --radius-lg: 14px;
+    --radius-md: 10px;
+    --radius-sm: 6px;
+    --font: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC", system-ui, -apple-system, sans-serif;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--font);
+    font-size: 14px;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+    min-height: 100vh;
+  }
+
+  button, input, textarea, select {
+    font: inherit;
+    color: inherit;
+  }
+
+  button {
+    cursor: pointer;
+    background: none;
+    border: none;
+    padding: 0;
+  }
+
+  button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:focus-visible {
+    outline: 2px solid #38bdf8;
+    outline-offset: 2px;
+  }
+
+  .num {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* App Shell */
+  .app {
+    max-width: 1480px;
+    margin: 0 auto;
+    padding: 10px 20px 20px;
+  }
+
+  /* Header */
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding-bottom: 10px;
+    margin-bottom: 12px;
+    border-bottom: 1px solid var(--border);
+    flex-wrap: wrap;
+  }
+
+  .brand {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    min-width: 0;
+    flex-wrap: wrap;
+  }
+
+  .brand-title {
+    margin: 0;
+    font-size: 18px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    color: var(--ink);
+  }
+
+  .tag-subtle {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 7px;
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--ink-2);
+    background: var(--surface-2);
+    border: 1px solid var(--border-strong);
+    border-radius: 5px;
+    white-space: nowrap;
+  }
+
+  .brand-meta {
+    font-size: 12px;
+    color: var(--muted);
+  }
+
+  .topbar-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .seg {
+    display: inline-flex;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 2px;
+    gap: 2px;
+  }
+
+  .seg button {
+    padding: 5px 11px;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--muted);
+    border-radius: 6px;
+    transition: background-color 0.16s, color 0.16s;
+    white-space: nowrap;
+  }
+
+  .seg button:hover {
+    color: var(--ink);
+  }
+
+  .seg button.active {
+    background: var(--track);
+    color: var(--ink);
+  }
+
+  .btn-ghost {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 6px 11px;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--ink-2);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    transition: border-color 0.16s, color 0.16s, background-color 0.16s;
+    white-space: nowrap;
+  }
+
+  .btn-ghost:hover {
+    border-color: var(--border-strong);
+    color: var(--ink);
+    background: var(--surface-2);
+  }
+
+  .btn-ghost.active {
+    border-color: var(--accent);
+    color: var(--ink);
+  }
+
+  /* Main Split Stage (Desktop Studio Desk) */
+  .stage-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.52fr) minmax(360px, 1fr);
+    gap: 16px;
+    align-items: start;
+  }
+
+  /* Left: Video + Controls + Timeline */
+  .stage-left {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .video-shell {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    background: #050608;
+    border-radius: var(--radius-lg);
+    overflow: hidden;
+    border: 1px solid var(--border);
+    user-select: none;
+  }
+
+  .video-shell video {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    background: #000;
+    cursor: pointer;
+  }
+
+  /* Tracked face overlay layer */
+  .face-layer {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    overflow: hidden;
+    z-index: 4;
+    transition: opacity 0.18s ease;
+  }
+
+  .face-layer.hidden {
+    opacity: 0;
+  }
+
+  .face-box {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 0;
+    height: 0;
+    opacity: 0;
+    will-change: transform, width, height, opacity;
+    transition: opacity 0.1s ease;
+  }
+
+  .face-box.visible {
+    opacity: 1;
+  }
+
+  /* 4 crisp rounded corner brackets */
+  .corner {
+    position: absolute;
+    width: 24px;
+    height: 24px;
+    border-style: solid;
+    border-color: var(--box-color, #4ade80);
+    filter: drop-shadow(0 1px 4px rgba(0, 0, 0, 0.55));
+    transition: border-color 0.12s ease;
+  }
+
+  .corner.tl {
+    top: 0; left: 0;
+    border-width: 3.5px 0 0 3.5px;
+    border-top-left-radius: 12px;
+  }
+
+  .corner.tr {
+    top: 0; right: 0;
+    border-width: 3.5px 3.5px 0 0;
+    border-top-right-radius: 12px;
+  }
+
+  .corner.bl {
+    bottom: 0; left: 0;
+    border-width: 0 0 3.5px 3.5px;
+    border-bottom-left-radius: 12px;
+  }
+
+  .corner.br {
+    bottom: 0; right: 0;
+    border-width: 0 3.5px 3.5px 0;
+    border-bottom-right-radius: 12px;
+  }
+
+  /* Floating emotion pill badge above face */
+  .face-pill {
+    position: absolute;
+    left: 50%;
+    bottom: calc(100% + 10px);
+    transform: translateX(-50%);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 12px 5px 8px;
+    border-radius: 999px;
+    background: var(--box-color, #4ade80);
+    color: var(--box-ink, #0b0d11);
+    font-size: 14px;
+    font-weight: 700;
+    line-height: 1;
+    white-space: nowrap;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.42);
+    transition: background-color 0.12s ease, color 0.12s ease;
+  }
+
+  .face-pill.below {
+    bottom: auto;
+    top: calc(100% + 10px);
+  }
+
+  .face-pill.side-right {
+    left: calc(100% + 10px);
+    bottom: auto;
+    top: 12px;
+    transform: none;
+  }
+
+  .face-pill.side-left {
+    left: auto;
+    right: calc(100% + 10px);
+    bottom: auto;
+    top: 12px;
+    transform: none;
+  }
+
+  .face-pill::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 100%;
+    transform: translateX(-50%);
+    border: 6px solid transparent;
+    border-top-color: var(--box-color, #4ade80);
+    transition: border-top-color 0.12s ease, border-bottom-color 0.12s ease, border-right-color 0.12s ease, border-left-color 0.12s ease;
+  }
+
+  .face-pill.below::after {
+    top: auto;
+    bottom: 100%;
+    border-top-color: transparent;
+    border-bottom-color: var(--box-color, #4ade80);
+  }
+
+  .face-pill.side-right::after {
+    left: auto;
+    right: 100%;
+    top: 50%;
+    transform: translateY(-50%);
+    border-top-color: transparent;
+    border-right-color: var(--box-color, #4ade80);
+  }
+
+  .face-pill.side-left::after {
+    left: 100%;
+    top: 50%;
+    transform: translateY(-50%);
+    border-top-color: transparent;
+    border-left-color: var(--box-color, #4ade80);
+  }
+
+  .face-pill svg {
+    width: 18px;
+    height: 18px;
+    display: block;
+    flex-shrink: 0;
+  }
+
+  /* Subtle top-left status pill on video for cut/freeze/outro */
+  .stage-badge {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: rgba(11, 13, 17, 0.72);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    color: #f8fafc;
+    font-size: 11px;
+    font-weight: 600;
+    backdrop-filter: blur(6px);
+    opacity: 0;
+    transform: translateY(-4px);
+    transition: opacity 0.2s, transform 0.2s;
+    pointer-events: none;
+  }
+
+  .stage-badge.show {
+    opacity: 1;
+    transform: translateY(0);
+  }
+
+  .stage-badge .dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--accent);
+  }
+
+  /* Subtle center play affordance: visible cleanly at start or on hover */
+  .center-play {
+    position: absolute;
+    left: 16px;
+    bottom: 16px;
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    background: rgba(11, 13, 17, 0.68);
+    border: 1.5px solid rgba(255, 255, 255, 0.36);
+    color: #fff;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+    opacity: 0;
+    z-index: 3;
+    backdrop-filter: blur(6px);
+    transition: opacity 0.18s, transform 0.18s;
+  }
+
+  .video-shell.paused:hover .center-play,
+  .video-shell.at-start .center-play {
+    opacity: 1;
+  }
+
+  .video-error {
+    position: absolute;
+    inset: 0;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    flex-direction: column;
+    gap: 8px;
+    background: rgba(11, 13, 17, 0.94);
+    color: var(--ink-2);
+    text-align: center;
+    padding: 24px;
+  }
+
+  .video-error.show { display: flex; }
+
+  /* Controls Bar */
+  .controls {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 12px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    flex-wrap: wrap;
+  }
+
+  .ctrl-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    height: 30px;
+    min-width: 30px;
+    padding: 0 8px;
+    border-radius: 6px;
+    color: var(--ink-2);
+    font-size: 12px;
+    font-weight: 500;
+    transition: background-color 0.14s, color 0.14s;
+  }
+
+  .ctrl-btn:hover {
+    background: var(--track);
+    color: var(--ink);
+  }
+
+  .ctrl-btn.play-btn {
+    background: var(--ink);
+    color: #0b0d11;
+    font-weight: 700;
+    padding: 0 12px;
+  }
+
+  .ctrl-btn.play-btn:hover {
+    background: #fff;
+  }
+
+  .ctrl-btn.toggled {
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--ink);
+    box-shadow: inset 0 0 0 1px var(--border-strong);
+  }
+
+  .time-readout {
+    font-size: 12px;
+    color: var(--ink-2);
+    margin-right: auto;
+    white-space: nowrap;
+  }
+
+  .time-readout strong {
+    color: var(--ink);
+    font-weight: 600;
+  }
+
+  .ctrl-sep {
+    width: 1px;
+    height: 16px;
+    background: var(--border);
+  }
+
+  .speed-select {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 3px 6px;
+    font-size: 12px;
+    color: var(--ink-2);
+    cursor: pointer;
+  }
+
+  /* Interactive Timeline Chart */
+  .timeline-box {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    padding: 8px 12px 9px;
+  }
+
+  .timeline-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 6px;
+    flex-wrap: wrap;
+  }
+
+  .timeline-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ink-2);
+  }
+
+  .timeline-legend {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    font-size: 11px;
+    color: var(--muted);
+  }
+
+  .leg-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .leg-swatch {
+    width: 8px;
+    height: 8px;
+    border-radius: 2px;
+  }
+
+  .timeline-canvas-wrap {
+    position: relative;
+    width: 100%;
+    height: 78px;
+    cursor: pointer;
+    touch-action: none;
+  }
+
+  .timeline-canvas-wrap canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    border-radius: 6px;
+  }
+
+  .tl-tooltip {
+    position: absolute;
+    bottom: calc(100% + 6px);
+    transform: translateX(-50%);
+    padding: 6px 9px;
+    background: #0d1017;
+    border: 1px solid var(--border-strong);
+    border-radius: 7px;
+    font-size: 11px;
+    color: var(--ink);
+    pointer-events: none;
+    white-space: nowrap;
+    max-width: 260px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    opacity: 0;
+    transition: opacity 0.1s;
+    z-index: 10;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  }
+
+  .tl-tooltip.show { opacity: 1; }
+
+  .chapter-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin-top: 7px;
+  }
+
+  .chapter-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 7px;
+    font-size: 11px;
+    color: var(--muted);
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    transition: border-color 0.15s, color 0.15s, background-color 0.15s;
+    white-space: nowrap;
+  }
+
+  .chapter-chip:hover {
+    color: var(--ink);
+    border-color: var(--border-strong);
+  }
+
+  .chapter-chip.active {
+    color: var(--ink);
+    background: rgba(255, 255, 255, 0.08);
+    border-color: var(--accent);
+  }
+
+  .chapter-chip .ct {
+    color: var(--muted);
+    font-size: 10px;
+  }
+
+  /* Right: Emotion Breakdown Panel (Douyin-inspired upgrade) */
+  .panel {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    padding: 12px 15px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .panel-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .panel-title-group {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .panel-title {
+    margin: 0;
+    font-size: 17px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+  }
+
+  .panel-clock {
+    font-size: 13px;
+    color: var(--muted);
+    font-weight: 500;
+  }
+
+  .panel-clock strong {
+    color: var(--ink-2);
+  }
+
+  /* Commentary & live quote */
+  .commentary {
+    padding: 10px 12px;
+    background: var(--surface-2);
+    border-radius: var(--radius-md);
+    border-left: 3px solid var(--accent);
+    transition: border-left-color 0.12s ease;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+
+  .comment-main {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--ink);
+    line-height: 1.45;
+    min-height: 2.8em;
+  }
+
+  .comment-quote {
+    font-size: 12px;
+    color: var(--muted);
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+  }
+
+  .quote-label {
+    color: var(--ink-2);
+    font-weight: 500;
+    flex-shrink: 0;
+  }
+
+  .panel-tools {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .mini-hint {
+    font-size: 11px;
+    color: var(--muted);
+  }
+
+  /* Ranked / Animated Emotion Bars */
+  .bars-stage {
+    position: relative;
+    width: 100%;
+    transition: height 0.28s ease;
+  }
+
+  .emo-row {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 0;
+    height: 30px;
+    display: grid;
+    grid-template-columns: 22px 46px minmax(0, 1fr) 44px 14px;
+    align-items: center;
+    gap: 8px;
+    padding: 0 4px;
+    border-radius: 7px;
+    cursor: pointer;
+    transition: transform 0.15s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.12s, opacity 0.14s;
+  }
+
+  .emo-row:hover {
+    background: rgba(255, 255, 255, 0.04);
+  }
+
+  .emo-row.dominant {
+    background: rgba(255, 255, 255, 0.055);
+  }
+
+  .emo-icon {
+    width: 20px;
+    height: 20px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .emo-icon svg {
+    width: 20px;
+    height: 20px;
+    display: block;
+  }
+
+  .emo-name {
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--ink-2);
+    white-space: nowrap;
+  }
+
+  .emo-row.dominant .emo-name {
+    color: var(--row-color, var(--ink));
+    font-weight: 700;
+  }
+
+  .emo-track {
+    height: 10px;
+    border-radius: 999px;
+    background: var(--track);
+    overflow: hidden;
+    position: relative;
+  }
+
+  .emo-fill {
+    height: 100%;
+    width: 0%;
+    border-radius: 999px;
+    background: var(--row-color, #60a5fa);
+    will-change: width;
+  }
+
+  .emo-row.dominant .emo-fill {
+    box-shadow: 0 0 12px color-mix(in srgb, var(--row-color, #60a5fa) 55%, transparent);
+  }
+
+  .emo-pct {
+    text-align: right;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--ink-2);
+  }
+
+  .emo-row.dominant .emo-pct {
+    color: var(--row-color, var(--ink));
+    font-weight: 700;
+  }
+
+  .emo-trend {
+    font-size: 10px;
+    text-align: center;
+    line-height: 1;
+    color: transparent;
+  }
+
+  .emo-trend.up { color: #fb923c; }
+  .emo-trend.down { color: #64748b; }
+
+  .panel-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11px;
+    color: var(--muted);
+    padding-top: 8px;
+    border-top: 1px solid var(--border);
+  }
+
+  /* Bottom 3-column Deep-Dive Strip */
+  .deep-strip {
+    margin-top: 12px;
+    display: grid;
+    grid-template-columns: minmax(280px, 1.05fr) minmax(300px, 1.15fr) minmax(240px, 0.9fr);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    overflow: hidden;
+  }
+
+  .deep-col {
+    padding: 12px 15px;
+    min-width: 0;
+  }
+
+  .deep-col + .deep-col {
+    border-left: 1px solid var(--border);
+  }
+
+  .deep-title {
+    margin: 0 0 10px;
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--ink);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .deep-title span.sub {
+    font-size: 11px;
+    font-weight: 400;
+    color: var(--muted);
+  }
+
+  .va-wrap {
+    position: relative;
+    width: 100%;
+    height: 162px;
+    cursor: pointer;
+  }
+
+  .va-wrap canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    border-radius: 8px;
+    background: #0e1118;
+    border: 1px solid var(--border);
+  }
+
+  /* Cue readout table */
+  .cue-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .cue-row {
+    display: grid;
+    grid-template-columns: 64px minmax(0, 1fr);
+    gap: 10px;
+    align-items: baseline;
+    font-size: 13px;
+    padding-bottom: 9px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  }
+
+  .cue-row:last-child {
+    border-bottom: none;
+    padding-bottom: 0;
+  }
+
+  .cue-key {
+    font-size: 12px;
+    color: var(--muted);
+    font-weight: 500;
+  }
+
+  .cue-val {
+    color: var(--ink-2);
+    line-height: 1.45;
+  }
+
+  /* Gauges */
+  .gauge-list {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .gauge-item {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+
+  .gauge-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+  }
+
+  .gauge-head .gk { color: var(--muted); }
+  .gauge-head .gv { color: var(--ink); font-weight: 600; }
+
+  .gauge-track {
+    height: 7px;
+    border-radius: 999px;
+    background: var(--track);
+    position: relative;
+    overflow: hidden;
+  }
+
+  .gauge-fill {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    border-radius: 999px;
+    transition: background-color 0.2s;
+  }
+
+  .gauge-mid {
+    position: absolute;
+    left: 50%;
+    top: -1px;
+    bottom: -1px;
+    width: 1px;
+    background: rgba(255, 255, 255, 0.25);
+  }
+
+  .peak-links {
+    margin-top: 12px;
+    padding-top: 10px;
+    border-top: 1px solid var(--border);
+  }
+
+  .peak-links-label {
+    font-size: 11px;
+    color: var(--muted);
+    margin-bottom: 6px;
+  }
+
+  .peak-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .peak-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 7px;
+    border-radius: 5px;
+    font-size: 11px;
+    color: var(--ink-2);
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    transition: border-color 0.14s, color 0.14s;
+  }
+
+  .peak-btn:hover {
+    color: var(--ink);
+    border-color: var(--border-strong);
+  }
+
+  .peak-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+  }
+
+  /* Drawer Editor */
+  .editor-drawer {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: min(420px, 95vw);
+    background: #10131a;
+    border-left: 1px solid var(--border-strong);
+    padding: 16px 18px 24px;
+    z-index: 60;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    overflow-y: auto;
+    transform: translateX(102%);
+    transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+    box-shadow: -16px 0 48px rgba(0, 0, 0, 0.55);
+  }
+
+  .editor-drawer.open { transform: translateX(0); }
+
+  .drawer-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .drawer-head h2 {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 700;
+  }
+
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .field label {
+    font-size: 11px;
+    color: var(--muted);
+  }
+
+  .field textarea, .field input[type="text"], .field select {
+    width: 100%;
+    padding: 7px 9px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    color: var(--ink);
+    font-size: 12px;
+    resize: vertical;
+  }
+
+  .slider-grid {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+
+  .slider-row {
+    display: grid;
+    grid-template-columns: 42px minmax(0, 1fr) 36px;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+  }
+
+  .slider-row input[type="range"] {
+    width: 100%;
+    accent-color: var(--row-color, #60a5fa);
+    cursor: pointer;
+  }
+
+  .drawer-actions {
+    display: flex;
+    gap: 8px;
+    padding-top: 8px;
+    border-top: 1px solid var(--border);
+    flex-wrap: wrap;
+  }
+
+  .scrim {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.45);
+    z-index: 50;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.2s;
+  }
+
+  .scrim.show {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  /* Toast */
+  .toast {
+    position: fixed;
+    left: 50%;
+    bottom: 22px;
+    transform: translate(-50%, 10px);
+    padding: 7px 14px;
+    border-radius: 8px;
+    background: #1e2534;
+    border: 1px solid var(--border-strong);
+    color: var(--ink);
+    font-size: 12px;
+    font-weight: 500;
+    opacity: 0;
+    pointer-events: none;
+    z-index: 80;
+    transition: opacity 0.18s, transform 0.18s;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+  }
+
+  .toast.show {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+
+  /* 9:16 Douyin-style Vertical Preview Mode */
+  body.mode-vertical .stage-grid {
+    grid-template-columns: minmax(0, 440px);
+    justify-content: center;
+    gap: 0;
+  }
+
+  body.mode-vertical .stage-left {
+    gap: 0;
+  }
+
+  body.mode-vertical .video-shell {
+    border-bottom-left-radius: 0;
+    border-bottom-right-radius: 0;
+    border-bottom: none;
+  }
+
+  body.mode-vertical .panel {
+    border-top-left-radius: 0;
+    border-top-right-radius: 0;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    background: #0d0f14;
+    order: 2;
+  }
+
+  body.mode-vertical .controls {
+    order: 3;
+    margin-top: 10px;
+    border-radius: var(--radius-md);
+    gap: 6px;
+    padding: 7px 10px;
+  }
+
+  body.mode-vertical .controls .ctrl-btn {
+    padding: 0 6px;
+    font-size: 11px;
+    min-width: 26px;
+    height: 28px;
+  }
+
+  body.mode-vertical .controls .time-readout {
+    font-size: 11px;
+  }
+
+  body.mode-vertical .controls .ctrl-sep {
+    display: none;
+  }
+
+  body.mode-vertical .controls .speed-select {
+    font-size: 11px;
+    padding: 2px 4px;
+  }
+
+  body.mode-vertical .timeline-box {
+    order: 4;
+    margin-top: 10px;
+  }
+
+  body.mode-vertical .deep-strip {
+    max-width: 960px;
+    margin: 18px auto 0;
+  }
+
+  /* Reorder video -> panel -> controls -> timeline seamlessly inside vertical frame */
+  body.mode-vertical .stage-left { display: contents; }
+  body.mode-vertical .video-shell { grid-column: 1; order: 1; }
+  body.mode-vertical .panel { grid-column: 1; order: 2; }
+  body.mode-vertical .controls { grid-column: 1; order: 3; }
+  body.mode-vertical .timeline-box { grid-column: 1; order: 4; }
+
+  /* Responsive */
+  @media (max-width: 1080px) {
+    .stage-grid {
+      grid-template-columns: 1fr;
+    }
+    .deep-strip {
+      grid-template-columns: 1fr;
+    }
+    .deep-col + .deep-col {
+      border-left: none;
+      border-top: 1px solid var(--border);
+    }
+  }
+
+  @media (max-width: 560px) {
+    .app { padding: 10px 12px 24px; }
+    .brand-title { font-size: 16px; }
+    .face-pill { font-size: 12px; padding: 4px 9px 4px 6px; }
+    .corner { width: 16px; height: 16px; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      transition-duration: 0.01ms !important;
+      animation-duration: 0.01ms !important;
+    }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div class="brand">
+      <h1 class="brand-title" id="brandTitle">情绪观察台</h1>
+      <span class="tag-subtle">主观估计</span>
+      <span class="brand-meta" id="brandMeta">表情 + 台词 + 语气综合分析 · YuNet 实时人脸追踪</span>
+    </div>
+    <div class="topbar-actions">
+      <div class="seg" role="tablist" aria-label="视图模式">
+        <button id="btnModeDesk" class="active" type="button" role="tab" aria-selected="true">观察台</button>
+        <button id="btnModeVertical" type="button" role="tab" aria-selected="false">竖屏预览</button>
+      </div>
+      <button id="btnEdit" class="btn-ghost" type="button">微调当前节点</button>
+      <button id="btnImport" class="btn-ghost" type="button" title="导入之前导出并修改过的 JSON，免 API 重渲染">导入 JSON</button>
+      <input type="file" id="importFile" accept="application/json,.json" style="display:none;" />
+      <button id="btnExport" class="btn-ghost" type="button">导出 JSON</button>
+    </div>
+  </header>
+
+  <main class="stage-grid">
+    <section class="stage-left" aria-label="视频舞台与时间轴">
+      <div class="video-shell paused" id="videoShell">
+        <video id="video" src="__VIDEO_SRC__" playsinline preload="metadata"></video>
+
+        <div class="face-layer" id="faceLayer" aria-hidden="true">
+          <div class="face-box" id="faceBox">
+            <span class="corner tl"></span>
+            <span class="corner tr"></span>
+            <span class="corner bl"></span>
+            <span class="corner br"></span>
+            <div class="face-pill" id="facePill">
+              <span id="pillIcon"></span>
+              <span id="pillLabel">—</span>
+              <span id="pillPct" class="num">0%</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="stage-badge" id="stageBadge"><span class="dot"></span><span id="stageBadgeText">—</span></div>
+
+        <div class="center-play" aria-hidden="true">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5z"/></svg>
+        </div>
+
+        <div class="video-error" id="videoError">
+          <strong>未找到视频文件</strong>
+          <span style="font-size:12px;">请确认 <code>__VIDEO_NAME__</code> 与本页面位于同一目录中，或点击下方手动选择本地视频。</span>
+          <label class="btn-ghost" style="cursor:pointer; margin-top:6px;">
+            选择本地视频
+            <input type="file" id="manualVideoInput" accept="video/mp4,video/webm,video/*" style="display:none;" />
+          </label>
+        </div>
+      </div>
+
+      <div class="controls" aria-label="播放控制">
+        <button class="ctrl-btn play-btn" id="btnPlay" type="button" title="播放 / 暂停 (Space)">播放</button>
+        <button class="ctrl-btn" id="btnBack" type="button" title="后退 2 秒 (←)">-2s</button>
+        <button class="ctrl-btn" id="btnFwd" type="button" title="前进 2 秒 (→)">+2s</button>
+        <span class="time-readout num"><strong id="curTime">00:00.0</strong> / <span id="durTime">00:47.4</span></span>
+        <span class="ctrl-sep"></span>
+        <button class="ctrl-btn toggled" id="btnTrack" type="button" title="开关人脸追踪框 (B)">追踪框</button>
+        <button class="ctrl-btn" id="btnMute" type="button" title="静音 / 取消静音 (M)">声音</button>
+        <button class="ctrl-btn" id="btnLoop" type="button" title="循环播放">循环</button>
+        <select class="speed-select" id="speedSelect" aria-label="播放倍速">
+          <option value="0.5">0.5×</option>
+          <option value="0.75">0.75×</option>
+          <option value="1" selected>1.0×</option>
+          <option value="1.25">1.25×</option>
+          <option value="1.5">1.5×</option>
+        </select>
+      </div>
+
+      <div class="timeline-box">
+        <div class="timeline-head">
+          <span class="timeline-title">全片情绪构成时间轴（拖动或点击跳转）</span>
+          <div class="timeline-legend" id="timelineLegend"></div>
+        </div>
+        <div class="timeline-canvas-wrap" id="timelineWrap">
+          <canvas id="timelineCanvas"></canvas>
+          <div class="tl-tooltip" id="tlTooltip"></div>
+        </div>
+        <div class="chapter-row" id="chapterRow" aria-label="名场面章节"></div>
+      </div>
+    </section>
+
+    <aside class="panel" aria-label="实时情绪占比面板">
+      <div class="panel-header">
+        <div class="panel-title-group">
+          <h2 class="panel-title">情绪占比</h2>
+          <span class="tag-subtle">主观估计</span>
+        </div>
+        <div class="panel-clock num"><strong id="panelCur">00:00</strong> / <span id="panelDur">00:47</span></div>
+      </div>
+
+      <div class="commentary" id="commentaryBox">
+        <div class="comment-main" id="commentText">加载中…</div>
+        <div class="comment-quote"><span class="quote-label">台词</span><span id="quoteText">—</span></div>
+      </div>
+
+      <div class="panel-tools">
+        <div class="seg" role="group" aria-label="情绪维度">
+          <button id="btnDim12" class="active" type="button">全量维度</button>
+          <button id="btnDim6" type="button">6 维经典</button>
+        </div>
+        <div class="seg" role="group" aria-label="排序方式">
+          <button id="btnSortRank" class="active" type="button">按占比排行</button>
+          <button id="btnSortGroup" type="button">按类别固定</button>
+        </div>
+      </div>
+
+      <div class="bars-stage" id="barsStage" aria-live="off"></div>
+
+      <div class="panel-foot">
+        <span class="mini-hint">点击任意情绪条可跳至峰值时刻 · 占比总和恒为 100%</span>
+        <span id="sumBadge" class="num">合计 100%</span>
+      </div>
+    </aside>
+  </main>
+
+  <section class="deep-strip" aria-label="多模态深度观测">
+    <div class="deep-col">
+      <h3 class="deep-title">效价–唤醒度 2D 轨迹 <span class="sub">点击曲线跳转</span></h3>
+      <div class="va-wrap" id="vaWrap">
+        <canvas id="vaCanvas"></canvas>
+      </div>
+    </div>
+
+    <div class="deep-col">
+      <h3 class="deep-title">多模态线索同步 <span class="sub">随播放实时更新</span></h3>
+      <div class="cue-list">
+        <div class="cue-row"><span class="cue-key">面部动作</span><span class="cue-val" id="cueFace">—</span></div>
+        <div class="cue-row"><span class="cue-key">头姿追踪</span><span class="cue-val" id="cuePose">—</span></div>
+        <div class="cue-row"><span class="cue-key">语气节奏</span><span class="cue-val" id="cueVoice">—</span></div>
+        <div class="cue-row"><span class="cue-key">左席反应</span><span class="cue-val" id="cueBuddy">—</span></div>
+      </div>
+    </div>
+
+    <div class="deep-col">
+      <h3 class="deep-title">情绪力学仪表 <span class="sub">实时推算</span></h3>
+      <div class="gauge-list">
+        <div class="gauge-item">
+          <div class="gauge-head"><span class="gk">情绪效价（消极 ↔ 积极）</span><span class="gv num" id="gValText">-0.38</span></div>
+          <div class="gauge-track"><div class="gauge-mid"></div><div class="gauge-fill" id="gValFill"></div></div>
+        </div>
+        <div class="gauge-item">
+          <div class="gauge-head"><span class="gk">唤醒强度（平静 ↔ 激动）</span><span class="gv num" id="gAroText">44%</span></div>
+          <div class="gauge-track"><div class="gauge-fill" id="gAroFill"></div></div>
+        </div>
+        <div class="gauge-item">
+          <div class="gauge-head"><span class="gk">戏剧反差（节目效果张力）</span><span class="gv num" id="gDraText">32%</span></div>
+          <div class="gauge-track"><div class="gauge-fill" id="gDraFill"></div></div>
+        </div>
+      </div>
+
+      <div class="peak-links">
+        <div class="peak-links-label">典型情绪峰值速跳</div>
+        <div class="peak-grid" id="peakGrid"></div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<div class="scrim" id="scrim"></div>
+<aside class="editor-drawer" id="editorDrawer" aria-label="微调当前关键帧">
+  <div class="drawer-head">
+    <h2>微调关键帧</h2>
+    <button class="btn-ghost" id="btnCloseDrawer" type="button">关闭</button>
+  </div>
+  <div class="field">
+    <label for="kfSelect">选择关键帧（自动定位视频）</label>
+    <select id="kfSelect"></select>
+  </div>
+  <div class="field">
+    <label for="editComment">实时解说词</label>
+    <textarea id="editComment" rows="2"></textarea>
+  </div>
+  <div class="field">
+    <label for="editQuote">对应台词</label>
+    <input type="text" id="editQuote" />
+  </div>
+  <div class="field">
+    <label>情绪权重（滑块自动归一化到 100%）</label>
+    <div class="slider-grid" id="sliderGrid"></div>
+  </div>
+  <div class="drawer-actions">
+    <button class="btn-ghost" id="btnResetKf" type="button">重置全部修改</button>
+    <button class="btn-ghost" id="btnExportDrawer" type="button">导出修改后 JSON</button>
+  </div>
+</aside>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+window.__EMOTION_DATA__ = /*__EMOTION_DATA__*/null;
+window.__FACE_TRACK__ = /*__FACE_TRACK__*/null;
+</script>
+<script>
+(function () {
+  "use strict";
+
+  const ORIGINAL_DATA = window.__EMOTION_DATA__;
+  const TRACK = window.__FACE_TRACK__;
+  let DATA = JSON.parse(JSON.stringify(ORIGINAL_DATA));
+
+  const DIMS = DATA.dimensions;
+  const DIM_MAP = Object.fromEntries(DIMS.map(d => [d.id, d]));
+  const GROUPS = DATA.groups;
+  const GROUP_MAP = Object.fromEntries(GROUPS.map(g => [g.id, g]));
+  const DURATION = TRACK.duration || DATA.duration || 0;
+  const CUTS = Array.isArray(TRACK.cuts) ? TRACK.cuts : [];
+  const FREEZE_RUNS = Array.isArray(TRACK.freeze_runs) ? TRACK.freeze_runs : [];
+  // No outro -> a point past the end, so every "t >= OUTRO_START" test simply never fires.
+  const OUTRO_START = (typeof TRACK.outro_start === "number" && TRACK.outro_start > 0 && TRACK.outro_start <= DURATION) ? TRACK.outro_start : DURATION + 1;
+  const inFreeze = t => FREEZE_RUNS.some(r => t >= r[0] && t < r[1]);
+  const STAGE_LABELS = Object.assign({ cut: "切镜转场", freeze: "画面定格", outro: "片尾页 · 已暂停采样" }, DATA.stageLabels || {});
+
+  // Custom inline SVG expressive face icons (clean vector lines, consistent cross-platform)
+  function faceSvg(id, fill, strokeColor) {
+    const stroke = strokeColor || "#111318";
+    const f = {
+      outburst:   `<path d="M5.5 7.2 8.7 9M14.5 7.2 11.3 9" stroke="${stroke}" stroke-width="1.6" stroke-linecap="round"/><circle cx="7.4" cy="10.2" r="1.05" fill="${stroke}"/><circle cx="12.6" cy="10.2" r="1.05" fill="${stroke}"/><path d="M6.8 14.8c.9-2.1 5.5-2.1 6.4 0-.9.9-5.5.9-6.4 0Z" fill="${stroke}"/>`,
+      angry:      `<path d="M5.6 7.4 8.8 9.2M14.4 7.4 11.2 9.2" stroke="${stroke}" stroke-width="1.6" stroke-linecap="round"/><circle cx="7.6" cy="10.5" r="1" fill="${stroke}"/><circle cx="12.4" cy="10.5" r="1" fill="${stroke}"/><path d="M7.2 14.6c1.2-1.4 4.4-1.4 5.6 0" stroke="${stroke}" stroke-width="1.5" fill="none" stroke-linecap="round"/>`,
+      annoyed:    `<path d="M5.8 8.3h3M11.2 8.3h3" stroke="${stroke}" stroke-width="1.5" stroke-linecap="round"/><circle cx="7.3" cy="10.2" r="0.95" fill="${stroke}"/><circle cx="12.7" cy="10.2" r="0.95" fill="${stroke}"/><path d="M6.8 14.2c1-.9 2-.9 3.2 0 1 .8 2 .8 3.2-.1" stroke="${stroke}" stroke-width="1.4" fill="none" stroke-linecap="round"/>`,
+      disdain:    `<path d="M5.8 8.2 9 8.8M11.3 8.1l3.1-.7" stroke="${stroke}" stroke-width="1.5" stroke-linecap="round"/><path d="M6.3 10.2h2.4M11.3 10.2h2.4" stroke="${stroke}" stroke-width="1.4" stroke-linecap="round"/><path d="M7 14.4c2-.5 4.2-1.3 6-.6" stroke="${stroke}" stroke-width="1.5" fill="none" stroke-linecap="round"/>`,
+      helpless:   `<path d="M5.6 8.8c1-.9 2.2-.9 3.2-.2M11.2 8.6c1-.7 2.2-.7 3.2.2" stroke="${stroke}" stroke-width="1.4" fill="none" stroke-linecap="round"/><path d="M6.2 10.7h2.4M11.4 10.7h2.4" stroke="${stroke}" stroke-width="1.4" stroke-linecap="round"/><path d="M7.6 14.3c1.6-1 3.2-1 4.8 0" stroke="${stroke}" stroke-width="1.4" fill="none" stroke-linecap="round"/>`,
+      speechless: `<line x1="6" y1="9.2" x2="8.8" y2="9.2" stroke="${stroke}" stroke-width="1.6" stroke-linecap="round"/><line x1="11.2" y1="9.2" x2="14" y2="9.2" stroke="${stroke}" stroke-width="1.6" stroke-linecap="round"/><line x1="7.2" y1="13.8" x2="12.8" y2="13.8" stroke="${stroke}" stroke-width="1.5" stroke-linecap="round"/>`,
+      skeptical:  `<path d="M5.8 8.8c.9-.1 2-.1 3 0M11.2 7.2c1-.8 2.1-.8 3.1-.1" stroke="${stroke}" stroke-width="1.4" fill="none" stroke-linecap="round"/><circle cx="7.4" cy="10.4" r="0.95" fill="${stroke}"/><circle cx="12.6" cy="10.1" r="1.05" fill="${stroke}"/><path d="M7.5 14.2c1.6-.6 3.5-.3 5-.9" stroke="${stroke}" stroke-width="1.4" fill="none" stroke-linecap="round"/>`,
+      fear:       `<path d="M5.4 7.7c.9-1.1 2.2-1.4 3.2-.8M11.4 6.9c1-.6 2.3-.3 3.2.8" stroke="${stroke}" stroke-width="1.4" fill="none" stroke-linecap="round"/><circle cx="7.3" cy="10.1" r="1.35" fill="none" stroke="${stroke}" stroke-width="1.2"/><circle cx="12.7" cy="10.1" r="1.35" fill="none" stroke="${stroke}" stroke-width="1.2"/><circle cx="7.3" cy="10.1" r="0.6" fill="${stroke}"/><circle cx="12.7" cy="10.1" r="0.6" fill="${stroke}"/><path d="M6.6 14.3c.8-.9 1.6.9 2.3 0 .8-.9 1.5.9 2.2 0 .8-.9 1.5.9 2.3 0" stroke="${stroke}" stroke-width="1.3" fill="none" stroke-linecap="round"/>`,
+      tense:      `<path d="M5.8 8.5c1-.7 2-.7 3 0M11.2 8.5c1-.7 2-.7 3 0" stroke="${stroke}" stroke-width="1.4" fill="none" stroke-linecap="round"/><circle cx="7.4" cy="10.5" r="0.95" fill="${stroke}"/><circle cx="12.6" cy="10.5" r="0.95" fill="${stroke}"/><path d="M7 14.1h6" stroke="${stroke}" stroke-width="1.5" stroke-linecap="round"/>`,
+      sad:        `<path d="M5.7 8.4c1.1-.1 2.1-.6 2.9-1.3M11.4 7.1c.8.7 1.8 1.2 2.9 1.3" stroke="${stroke}" stroke-width="1.4" fill="none" stroke-linecap="round"/><circle cx="7.4" cy="10.4" r="1" fill="${stroke}"/><circle cx="12.6" cy="10.4" r="1" fill="${stroke}"/><path d="M7 14.8c1.4-1.5 4.6-1.5 6 0" stroke="${stroke}" stroke-width="1.5" fill="none" stroke-linecap="round"/><path d="M13.8 11.7c.4.6.7 1.1.7 1.4a.7.7 0 0 1-1.4 0c0-.3.3-.8.7-1.4Z" fill="${stroke}"/>`,
+      shock:      `<path d="M5.9 6.9c.9-.7 2-.7 2.8-.1M11.3 6.8c.8-.6 1.9-.6 2.8.1" stroke="${stroke}" stroke-width="1.4" fill="none" stroke-linecap="round"/><circle cx="7.4" cy="9.6" r="1.1" fill="${stroke}"/><circle cx="12.6" cy="9.6" r="1.1" fill="${stroke}"/><ellipse cx="10" cy="13.8" rx="1.9" ry="2.2" fill="${stroke}"/>`,
+      delight:    `<path d="M5.6 7.4c.9-.9 2.2-1 3-.3M11.4 7.1c.8-.7 2.1-.6 3 .3" stroke="${stroke}" stroke-width="1.4" fill="none" stroke-linecap="round"/><path d="M7.3 8.8l.45 1.15 1.15.45-1.15.45-.45 1.15-.45-1.15-1.15-.45 1.15-.45Z" fill="${stroke}"/><path d="M12.7 8.8l.45 1.15 1.15.45-1.15.45-.45 1.15-.45-1.15-1.15-.45 1.15-.45Z" fill="${stroke}"/><path d="M6.9 13c1.3 2.5 4.9 2.5 6.2 0Z" fill="${stroke}"/>`,
+      focused:    `<circle cx="7.4" cy="9.4" r="1.05" fill="${stroke}"/><circle cx="12.6" cy="9.4" r="1.05" fill="${stroke}"/><path d="M6.1 7.6h2.6M11.3 7.6h2.6" stroke="${stroke}" stroke-width="1.3" stroke-linecap="round"/><line x1="7.8" y1="13.6" x2="12.2" y2="13.6" stroke="${stroke}" stroke-width="1.5" stroke-linecap="round"/>`,
+      calm:       `<circle cx="7.4" cy="9.4" r="1.05" fill="${stroke}"/><circle cx="12.6" cy="9.4" r="1.05" fill="${stroke}"/><path d="M7.3 13.1c1.6.9 3.8.9 5.4 0" stroke="${stroke}" stroke-width="1.5" fill="none" stroke-linecap="round"/>`,
+      expectant:  `<path d="M5.8 9.2c.6-1 2.2-1 2.8 0M11.4 9.2c.6-1 2.2-1 2.8 0" stroke="${stroke}" stroke-width="1.5" fill="none" stroke-linecap="round"/><path d="M7.2 12.6c1.5 2 4.1 2 5.6 0" stroke="${stroke}" stroke-width="1.5" fill="none" stroke-linecap="round"/>`,
+      amused:     `<path d="M6 9.5c.6-1.1 2.1-1.1 2.7 0M11.3 9.5c.6-1.1 2.1-1.1 2.7 0" stroke="${stroke}" stroke-width="1.5" fill="none" stroke-linecap="round"/><path d="M6.8 12.4c1.3 2.5 5.1 2.5 6.4 0Z" fill="${stroke}"/>`,
+      happy:      `<path d="M6 9.5c.6-1.1 2.1-1.1 2.7 0M11.3 9.5c.6-1.1 2.1-1.1 2.7 0" stroke="${stroke}" stroke-width="1.5" fill="none" stroke-linecap="round"/><path d="M6.8 12.4c1.3 2.5 5.1 2.5 6.4 0Z" fill="${stroke}"/>`,
+    };
+    const body = f[id] || f.calm;
+    return `<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="9.4" fill="${fill}"/>${body}</svg>`;
+  }
+
+  // Pick crisp dark/light ink for pill background
+  function contrastInk(hex) {
+    const c = hex.replace("#", "");
+    const r = parseInt(c.slice(0, 2), 16);
+    const g = parseInt(c.slice(2, 4), 16);
+    const b = parseInt(c.slice(4, 6), 16);
+    const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+    return lum > 0.56 ? "#0b0d11" : "#ffffff";
+  }
+
+  function esc(s) {
+    const map = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+    return String(s == null ? "" : s).replace(/[&<>"']/g, c => map[c]);
+  }
+
+  function fmtSec(s) {
+    s = Math.max(0, Math.min(DURATION, s));
+    const m = Math.floor(s / 60);
+    const sec = Math.floor(s % 60);
+    return `${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}`;
+  }
+
+  function fmtSecTenths(s) {
+    s = Math.max(0, Math.min(DURATION, s));
+    const totalTenths = Math.round(s * 10);
+    const totalSec = Math.floor(totalTenths / 10);
+    const tenth = totalTenths % 10;
+    const m = Math.floor(totalSec / 60);
+    const sec = totalSec % 60;
+    return `${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}.${tenth}`;
+  }
+
+  function smoothstep(x) {
+    x = Math.max(0, Math.min(1, x));
+    return x * x * (3 - 2 * x);
+  }
+
+  function normalizeInts(floatMap, ids) {
+    let sum = 0;
+    for (const id of ids) sum += Math.max(0, floatMap[id] || 0);
+    if (sum <= 0) {
+      const z = {};
+      for (const id of ids) z[id] = 0;
+      z[ids[0]] = 100;
+      return z;
+    }
+    const scaled = {};
+    const ints = {};
+    let remSum = 0;
+    for (const id of ids) {
+      scaled[id] = (Math.max(0, floatMap[id] || 0) / sum) * 100;
+      ints[id] = Math.floor(scaled[id]);
+      remSum += ints[id];
+    }
+    const rem = 100 - remSum;
+    const order = [...ids].sort((a, b) => (scaled[b] - ints[b]) - (scaled[a] - ints[a]));
+    for (let i = 0; i < rem; i++) ints[order[i]] += 1;
+    return ints;
+  }
+
+  // Interpolate emotion state at time t (respecting scene cuts cleanly!)
+  function sampleEmotion(t) {
+    const kfs = DATA.keyframes;
+    if (t <= kfs[0].t) {
+      return {
+        scoresFloat: { ...kfs[0].scores },
+        valence: kfs[0].valence,
+        arousal: kfs[0].arousal,
+        drama: kfs[0].drama,
+        kf: kfs[0],
+        kfIdx: 0,
+      };
+    }
+    if (t >= kfs[kfs.length - 1].t) {
+      const last = kfs[kfs.length - 1];
+      return {
+        scoresFloat: { ...last.scores },
+        valence: last.valence,
+        arousal: last.arousal,
+        drama: last.drama,
+        kf: last,
+        kfIdx: kfs.length - 1,
+      };
+    }
+    let idx = 0;
+    for (let i = 0; i < kfs.length - 1; i++) {
+      if (t >= kfs[i].t && t < kfs[i + 1].t) {
+        idx = i;
+        break;
+      }
+    }
+    const a = kfs[idx];
+    const b = kfs[idx + 1];
+    const dt = Math.max(0.001, b.t - a.t);
+    const rawP = (t - a.t) / dt;
+    // Snappy transitions: snap right at jump cuts; on long same-shot spans hold `a`
+    // and transition crisply over the final ~0.75s arriving at `b` instead of creeping for 20s.
+    let cutAt = null;
+    for (const c of CUTS) {
+      if (a.t < c && b.t >= c) { cutAt = c; break; }
+    }
+    let p;
+    let activeKf = a;
+    let activeIdx = idx;
+    if (cutAt !== null) {
+      p = t >= cutAt ? 1 : 0;
+      if (t >= cutAt) { activeKf = b; activeIdx = idx + 1; }
+    } else if (dt <= 1.8) {
+      p = smoothstep(rawP);
+      if (rawP >= 0.65) { activeKf = b; activeIdx = idx + 1; }
+    } else {
+      const ramp = Math.min(0.75, dt * 0.25);
+      const start = b.t - ramp;
+      p = t <= start ? 0 : smoothstep((t - start) / ramp);
+      if (t >= b.t - ramp * 0.4) { activeKf = b; activeIdx = idx + 1; }
+    }
+    const scoresFloat = {};
+    for (const d of DIMS) {
+      scoresFloat[d.id] = (a.scores[d.id] || 0) * (1 - p) + (b.scores[d.id] || 0) * p;
+    }
+    return {
+      scoresFloat,
+      valence: a.valence * (1 - p) + b.valence * p,
+      arousal: a.arousal * (1 - p) + b.arousal * p,
+      drama: a.drama * (1 - p) + b.drama * p,
+      kf: activeKf,
+      kfIdx: activeIdx,
+    };
+  }
+
+  function rollup6(scoresFloat12) {
+    const out = {};
+    for (const g of GROUPS) out[g.id] = 0;
+    for (const d of DIMS) out[d.group] += (scoresFloat12[d.id] || 0);
+    return out;
+  }
+
+  // Interpolate face box at time t (snapping cleanly across cuts)
+  function sampleFace(t) {
+    const s = TRACK.samples;
+    if (!s || !s.length || t >= OUTRO_START - 0.04) return null;
+    // Binary search
+    let lo = 0, hi = s.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (s[mid][0] <= t) lo = mid; else hi = mid - 1;
+    }
+    const a = s[lo];
+    const b = s[Math.min(s.length - 1, lo + 1)];
+    if (!a[1]) return null;
+    if (!b[1] || a === b) return { box: a[1], yaw: a[2] || 0 };
+    if (CUTS.some(c => a[0] < c && b[0] >= c)) return { box: a[1], yaw: a[2] || 0 };
+    const dt = b[0] - a[0];
+    const p = dt > 0 ? Math.max(0, Math.min(1, (t - a[0]) / dt)) : 0;
+    return {
+      box: [
+        a[1][0] + (b[1][0] - a[1][0]) * p,
+        a[1][1] + (b[1][1] - a[1][1]) * p,
+        a[1][2] + (b[1][2] - a[1][2]) * p,
+        a[1][3] + (b[1][3] - a[1][3]) * p,
+      ],
+      yaw: (a[2] || 0) + ((b[2] || 0) - (a[2] || 0)) * p,
+    };
+  }
+
+  function describeYaw(yaw, t) {
+    if (t >= OUTRO_START - 0.04) return "无人物（片尾页）";
+    const ay = Math.abs(yaw);
+    if (ay < 0.22) return `正脸直视（偏航 ${yaw >= 0 ? "+" : ""}${yaw.toFixed(2)}）`;
+    if (ay < 0.55) return yaw < 0 ? `偏左注视（偏航 ${yaw.toFixed(2)}）` : `偏右注视（偏航 +${yaw.toFixed(2)}）`;
+    return yaw < 0 ? `侧脸对质左席（偏航 ${yaw.toFixed(2)}）` : `侧脸向右（偏航 +${yaw.toFixed(2)}）`;
+  }
+
+  // Find peak timestamp for a given dimension or group id
+  function findPeakTime(id, isGroup) {
+    let bestT = 0;
+    let bestV = -1;
+    for (const kf of DATA.keyframes) {
+      if (kf.outro) continue;
+      let v = 0;
+      if (isGroup) {
+        for (const d of DIMS) if (d.group === id) v += (kf.scores[d.id] || 0);
+      } else {
+        v = kf.scores[id] || 0;
+      }
+      if (v > bestV) {
+        bestV = v;
+        bestT = kf.t;
+      }
+    }
+    return { t: bestT, v: bestV };
+  }
+
+  // State
+  let modeDim = "12";      // "12" | "6"
+  let sortMode = "rank";   // "rank" | "group"
+  let showTrack = true;
+  let lastOrderKey = "";
+  let lastPillId = "";
+  let lastCueKfIdx = -1;
+  let rafId = null;
+
+  // DOM refs
+  const video = document.getElementById("video");
+  const videoShell = document.getElementById("videoShell");
+  const faceLayer = document.getElementById("faceLayer");
+  const faceBox = document.getElementById("faceBox");
+  const facePill = document.getElementById("facePill");
+  const pillIcon = document.getElementById("pillIcon");
+  const pillLabel = document.getElementById("pillLabel");
+  const pillPct = document.getElementById("pillPct");
+  const stageBadge = document.getElementById("stageBadge");
+  const stageBadgeText = document.getElementById("stageBadgeText");
+  const videoError = document.getElementById("videoError");
+  const manualVideoInput = document.getElementById("manualVideoInput");
+
+  const btnPlay = document.getElementById("btnPlay");
+  const btnBack = document.getElementById("btnBack");
+  const btnFwd = document.getElementById("btnFwd");
+  const btnTrack = document.getElementById("btnTrack");
+  const btnMute = document.getElementById("btnMute");
+  const btnLoop = document.getElementById("btnLoop");
+  const speedSelect = document.getElementById("speedSelect");
+  const curTime = document.getElementById("curTime");
+  const durTime = document.getElementById("durTime");
+  const panelCur = document.getElementById("panelCur");
+  const panelDur = document.getElementById("panelDur");
+
+  const commentaryBox = document.getElementById("commentaryBox");
+  const commentText = document.getElementById("commentText");
+  const quoteText = document.getElementById("quoteText");
+  const barsStage = document.getElementById("barsStage");
+  const sumBadge = document.getElementById("sumBadge");
+
+  const cueFace = document.getElementById("cueFace");
+  const cuePose = document.getElementById("cuePose");
+  const cueVoice = document.getElementById("cueVoice");
+  const cueBuddy = document.getElementById("cueBuddy");
+  const gValText = document.getElementById("gValText");
+  const gValFill = document.getElementById("gValFill");
+  const gAroText = document.getElementById("gAroText");
+  const gAroFill = document.getElementById("gAroFill");
+  const gDraText = document.getElementById("gDraText");
+  const gDraFill = document.getElementById("gDraFill");
+
+  const timelineWrap = document.getElementById("timelineWrap");
+  const timelineCanvas = document.getElementById("timelineCanvas");
+  const tlTooltip = document.getElementById("tlTooltip");
+  const timelineLegend = document.getElementById("timelineLegend");
+  const chapterRow = document.getElementById("chapterRow");
+  const peakGrid = document.getElementById("peakGrid");
+
+  const vaWrap = document.getElementById("vaWrap");
+  const vaCanvas = document.getElementById("vaCanvas");
+
+  const btnModeDesk = document.getElementById("btnModeDesk");
+  const btnModeVertical = document.getElementById("btnModeVertical");
+  const btnDim12 = document.getElementById("btnDim12");
+  const btnDim6 = document.getElementById("btnDim6");
+  const btnSortRank = document.getElementById("btnSortRank");
+  const btnSortGroup = document.getElementById("btnSortGroup");
+
+  const btnEdit = document.getElementById("btnEdit");
+  const btnExport = document.getElementById("btnExport");
+  const editorDrawer = document.getElementById("editorDrawer");
+  const scrim = document.getElementById("scrim");
+  const btnCloseDrawer = document.getElementById("btnCloseDrawer");
+  const kfSelect = document.getElementById("kfSelect");
+  const editComment = document.getElementById("editComment");
+  const editQuote = document.getElementById("editQuote");
+  const sliderGrid = document.getElementById("sliderGrid");
+  const btnResetKf = document.getElementById("btnResetKf");
+  const btnExportDrawer = document.getElementById("btnExportDrawer");
+  const toastEl = document.getElementById("toast");
+  const brandTitle = document.getElementById("brandTitle");
+  const brandMeta = document.getElementById("brandMeta");
+  const btnImport = document.getElementById("btnImport");
+  const importFile = document.getElementById("importFile");
+
+  let toastTimer = null;
+  function showToast(msg) {
+    toastEl.textContent = msg;
+    toastEl.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.classList.remove("show"), 2000);
+  }
+
+  durTime.textContent = fmtSecTenths(DURATION);
+  panelDur.textContent = fmtSec(DURATION);
+  document.title = DATA.title || "情绪观察台";
+  brandTitle.textContent = DATA.title || "情绪观察台";
+  brandMeta.textContent = [DATA.subtitle, DATA.sourceNote].filter(Boolean).join(" · ") || "表情 + 台词 + 语气综合分析 · YuNet 实时人脸追踪";
+
+  // Build legend & chapters & peak links
+  timelineLegend.innerHTML = GROUPS.map(g =>
+    `<span class="leg-item"><span class="leg-swatch" style="background:${g.color}"></span>${g.label}</span>`
+  ).join("") + `<span class="leg-item"><span class="leg-swatch" style="background:#f8fafc;height:2px;border-radius:1px;"></span>张力</span>`;
+
+  let chapterChips = [];
+  function buildChapterChips() {
+    chapterRow.innerHTML = "";
+    chapterChips = (DATA.chapters || []).map(ch => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "chapter-chip";
+      b.title = ch.tag || ch.label;
+      b.innerHTML = `<span class="ct num">${fmtSec(ch.t)}</span><span>${esc(ch.label)}</span>`;
+      b.addEventListener("click", () => {
+        seekTo(ch.t);
+        showToast(`已跳转：${ch.label}（${fmtSecTenths(ch.t)}）`);
+      });
+      chapterRow.appendChild(b);
+      return { t: ch.t, el: b };
+    });
+  }
+  buildChapterChips();
+
+  function renderPeakButtons() {
+    // Dimensions that actually dominate somewhere in this video, in order of first appearance.
+    const topOf = kf => DIMS.reduce((best, d) => ((kf.scores[d.id] || 0) > (kf.scores[best] || 0) ? d.id : best), DIMS[0].id);
+    const firstPeak = {};
+    for (const kf of DATA.keyframes) {
+      if (kf.outro) continue;
+      const id = topOf(kf);
+      if (!(id in firstPeak)) firstPeak[id] = kf.t;
+    }
+    const showcase = Object.keys(firstPeak).sort((a, b) => firstPeak[a] - firstPeak[b]).slice(0, 8);
+    if (!showcase.length) showcase.push(...DIMS.slice(0, 8).map(d => d.id));
+    peakGrid.innerHTML = "";
+    for (const id of showcase) {
+      const d = DIM_MAP[id];
+      const pk = findPeakTime(id, false);
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "peak-btn";
+      b.innerHTML = `<span class="peak-dot" style="background:${d.color}"></span><span>最${d.label}</span><span class="num" style="color:var(--muted)">${fmtSecTenths(pk.t)}</span>`;
+      b.addEventListener("click", () => {
+        seekTo(pk.t);
+        showToast(`跳转至「${d.label}」峰值 ${pk.v}%（${fmtSecTenths(pk.t)}）`);
+      });
+      peakGrid.appendChild(b);
+    }
+  }
+  renderPeakButtons();
+
+  // Build bar rows pool
+  btnDim12.textContent = `${DIMS.length} 维全量`;
+  btnDim6.textContent = `${GROUPS.length} 维经典`;
+  let rowPool = {};
+  const ROW_STEP_12 = DIMS.length > 14 ? 26 : 31;
+  const ROW_STEP_6 = 40;
+
+  function buildBarPool() {
+    barsStage.innerHTML = "";
+    rowPool = {};
+    const items = modeDim === "12"
+      ? DIMS.map(d => ({ id: d.id, label: d.label, color: d.color, iconId: d.id, isGroup: false }))
+      : GROUPS.map(g => ({ id: g.id, label: g.label, color: g.color, iconId: g.id, isGroup: true }));
+    const step = modeDim === "12" ? ROW_STEP_12 : ROW_STEP_6;
+    barsStage.style.height = `${items.length * step}px`;
+    items.forEach((it, i) => {
+      const row = document.createElement("div");
+      row.className = "emo-row";
+      row.style.setProperty("--row-color", it.color);
+      row.style.height = `${step - 3}px`;
+      row.style.transform = `translateY(${i * step}px)`;
+      row.title = `点击跳至「${it.label}」峰值时刻`;
+      row.innerHTML = `
+        <span class="emo-icon">${faceSvg(it.iconId, it.color)}</span>
+        <span class="emo-name">${it.label}</span>
+        <div class="emo-track"><div class="emo-fill"></div></div>
+        <span class="emo-pct num">0%</span>
+        <span class="emo-trend"></span>
+      `;
+      row.addEventListener("click", () => {
+        const pk = findPeakTime(it.id, it.isGroup);
+        seekTo(pk.t);
+        showToast(`跳转至「${it.label}」峰值 ${pk.v}%（${fmtSecTenths(pk.t)}）`);
+      });
+      barsStage.appendChild(row);
+      rowPool[it.id] = {
+        el: row,
+        fill: row.querySelector(".emo-fill"),
+        pct: row.querySelector(".emo-pct"),
+        trend: row.querySelector(".emo-trend"),
+        item: it,
+      };
+    });
+    lastOrderKey = "";
+  }
+  buildBarPool();
+
+  // Seek helper
+  function seekTo(t) {
+    const clamped = Math.max(0, Math.min(DURATION - 0.02, t));
+    if (video.readyState >= 1) {
+      video.currentTime = clamped;
+    } else {
+      pendingSeek = clamped;
+    }
+    updateUI(clamped, true);
+  }
+  let pendingSeek = null;
+
+  video.addEventListener("loadedmetadata", () => {
+    if (pendingSeek !== null) {
+      video.currentTime = pendingSeek;
+      pendingSeek = null;
+    }
+    updateUI(video.currentTime || 0, true);
+  });
+
+  video.addEventListener("error", () => {
+    videoError.classList.add("show");
+  });
+
+  manualVideoInput.addEventListener("change", e => {
+    const f = e.target.files && e.target.files[0];
+    if (!f) return;
+    video.src = URL.createObjectURL(f);
+    videoError.classList.remove("show");
+    video.load();
+    showToast(`已载入视频：${f.name}`);
+  });
+
+  // Playback controls
+  function togglePlay() {
+    if (video.paused) {
+      const p = video.play();
+      if (p && p.catch) p.catch(() => {});
+    } else {
+      video.pause();
+    }
+  }
+
+  video.addEventListener("click", togglePlay);
+  btnPlay.addEventListener("click", togglePlay);
+  btnBack.addEventListener("click", () => seekTo((video.currentTime || 0) - 2));
+  btnFwd.addEventListener("click", () => seekTo((video.currentTime || 0) + 2));
+
+  video.addEventListener("play", () => {
+    videoShell.classList.remove("paused");
+    btnPlay.textContent = "暂停";
+  });
+
+  video.addEventListener("pause", () => {
+    videoShell.classList.add("paused");
+    btnPlay.textContent = "播放";
+  });
+
+  video.addEventListener("ended", () => {
+    videoShell.classList.add("paused");
+    btnPlay.textContent = "重播";
+  });
+
+  btnTrack.addEventListener("click", () => {
+    showTrack = !showTrack;
+    btnTrack.classList.toggle("toggled", showTrack);
+    faceLayer.classList.toggle("hidden", !showTrack);
+  });
+
+  btnMute.addEventListener("click", () => {
+    video.muted = !video.muted;
+    btnMute.textContent = video.muted ? "静音" : "声音";
+    btnMute.classList.toggle("toggled", video.muted);
+  });
+
+  btnLoop.addEventListener("click", () => {
+    video.loop = !video.loop;
+    btnLoop.classList.toggle("toggled", video.loop);
+  });
+
+  speedSelect.addEventListener("change", () => {
+    video.playbackRate = parseFloat(speedSelect.value) || 1;
+  });
+
+  // Mode / Dimension / Sort toggles
+  function setLayoutMode(isVert) {
+    document.body.classList.toggle("mode-vertical", isVert);
+    btnModeDesk.classList.toggle("active", !isVert);
+    btnModeVertical.classList.toggle("active", isVert);
+    btnModeDesk.setAttribute("aria-selected", String(!isVert));
+    btnModeVertical.setAttribute("aria-selected", String(isVert));
+    setTimeout(() => {
+      drawTimeline(video.currentTime || 0);
+      drawVA(video.currentTime || 0);
+      updateUI(video.currentTime || 0, true);
+    }, 30);
+  }
+  btnModeDesk.addEventListener("click", () => setLayoutMode(false));
+  btnModeVertical.addEventListener("click", () => setLayoutMode(true));
+
+  btnDim12.addEventListener("click", () => {
+    if (modeDim === "12") return;
+    modeDim = "12";
+    btnDim12.classList.add("active");
+    btnDim6.classList.remove("active");
+    buildBarPool();
+    updateUI(video.currentTime || 0, true);
+  });
+
+  btnDim6.addEventListener("click", () => {
+    if (modeDim === "6") return;
+    modeDim = "6";
+    btnDim6.classList.add("active");
+    btnDim12.classList.remove("active");
+    buildBarPool();
+    updateUI(video.currentTime || 0, true);
+  });
+
+  btnSortRank.addEventListener("click", () => {
+    sortMode = "rank";
+    btnSortRank.classList.add("active");
+    btnSortGroup.classList.remove("active");
+    updateUI(video.currentTime || 0, true);
+  });
+
+  btnSortGroup.addEventListener("click", () => {
+    sortMode = "group";
+    btnSortGroup.classList.add("active");
+    btnSortRank.classList.remove("active");
+    updateUI(video.currentTime || 0, true);
+  });
+
+  // HiDPI Canvas helper
+  function prepCanvas(canvas) {
+    const rect = canvas.getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.max(10, Math.round(rect.width));
+    const h = Math.max(10, Math.round(rect.height));
+    if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
+      canvas.width = w * dpr;
+      canvas.height = h * dpr;
+    }
+    const ctx = canvas.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    return { ctx, w, h };
+  }
+
+  // Draw stacked area timeline + tension line + markers + playhead
+  function drawTimeline(curT) {
+    const { ctx, w, h } = prepCanvas(timelineCanvas);
+    ctx.clearRect(0, 0, w, h);
+
+    const padTop = 6;
+    const padBot = 16;
+    const plotH = h - padTop - padBot;
+
+    const steps = Math.max(120, Math.round(w / 2));
+    const stacks = [];
+    for (let i = 0; i <= steps; i++) {
+      const t = (i / steps) * DURATION;
+      const st = sampleEmotion(t);
+      const grp = rollup6(st.scoresFloat);
+      stacks.push({ t, grp, drama: st.drama });
+    }
+
+    // Background
+    ctx.fillStyle = "#0e1118";
+    ctx.fillRect(0, padTop, w, plotH);
+
+    // Draw stacked bands bottom-up (happy -> calm -> shock -> tense -> helpless -> angry)
+    const order = ["happy", "calm", "shock", "tense", "helpless", "angry"];
+    const cumul = new Array(stacks.length).fill(0);
+    for (const gid of order) {
+      const g = GROUP_MAP[gid];
+      ctx.beginPath();
+      for (let i = 0; i < stacks.length; i++) {
+        const x = (i / steps) * w;
+        const y = padTop + plotH - ((cumul[i] + stacks[i].grp[gid]) / 100) * plotH;
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      for (let i = stacks.length - 1; i >= 0; i--) {
+        const x = (i / steps) * w;
+        const y = padTop + plotH - (cumul[i] / 100) * plotH;
+        ctx.lineTo(x, y);
+        cumul[i] += stacks[i].grp[gid];
+      }
+      ctx.closePath();
+      ctx.globalAlpha = 0.62;
+      ctx.fillStyle = g.color;
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    // Dramatic tension curve overlay
+    ctx.beginPath();
+    for (let i = 0; i < stacks.length; i++) {
+      const x = (i / steps) * w;
+      const y = padTop + plotH - (stacks[i].drama / 100) * plotH;
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.strokeStyle = "rgba(248,250,252,0.88)";
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    // Scene cut / freeze / outro markers (dedupe outro freeze & avoid overlapping labels)
+    const markers = [];
+    for (const t of CUTS) {
+      if (Math.abs(t - OUTRO_START) < 0.25) markers.push({ t, label: "片尾" });
+      else markers.push({ t, label: "切镜" });
+    }
+    FREEZE_RUNS.forEach(r => {
+      if (r[0] < OUTRO_START - 0.15) markers.push({ t: r[0], label: "定格" });
+    });
+    if (OUTRO_START < DURATION - 0.05 && !markers.some(m => m.label === "片尾")) {
+      markers.push({ t: OUTRO_START, label: "片尾" });
+    }
+    markers.sort((a, b) => a.t - b.t);
+    ctx.save();
+    ctx.font = "10px system-ui, sans-serif";
+    ctx.textBaseline = "top";
+    let lastLabelRight = -100;
+    for (const m of markers) {
+      const x = (m.t / DURATION) * w;
+      ctx.setLineDash([3, 3]);
+      ctx.strokeStyle = "rgba(255,255,255,0.42)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(x, padTop);
+      ctx.lineTo(x, padTop + plotH);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      const tw = ctx.measureText(m.label).width + 6;
+      const lx = Math.min(w - tw - 2, Math.max(2, x + 3));
+      if (lx >= lastLabelRight + 4) {
+        ctx.fillStyle = "rgba(11,13,17,0.78)";
+        ctx.fillRect(lx, padTop + 2, tw, 13);
+        ctx.fillStyle = "rgba(241,245,249,0.92)";
+        ctx.fillText(m.label, lx + 3, padTop + 3.5);
+        lastLabelRight = lx + tw;
+      }
+    }
+    ctx.restore();
+
+    // Adaptive time ticks along bottom (never overlap on long videos)
+    ctx.fillStyle = "#64748b";
+    ctx.font = "10px system-ui, sans-serif";
+    ctx.textBaseline = "bottom";
+    const tickStep = DURATION <= 65 ? 10 : DURATION <= 150 ? 20 : DURATION <= 360 ? 30 : 60;
+    let lastTickRight = -100;
+    for (let sec = 0; sec <= Math.floor(DURATION); sec += tickStep) {
+      const x = (sec / DURATION) * w;
+      const label = fmtSec(sec);
+      const tw = ctx.measureText(label).width;
+      const tx = Math.min(w - tw, Math.max(0, x));
+      if (tx >= lastTickRight + 8) {
+        ctx.fillText(label, tx, h - 1);
+        lastTickRight = tx + tw;
+      }
+    }
+
+    // Playhead
+    const px = Math.max(1, Math.min(w - 1, (curT / DURATION) * w));
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(px, padTop - 2);
+    ctx.lineTo(px, padTop + plotH + 2);
+    ctx.stroke();
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath();
+    ctx.arc(px, padTop + 1, 3.6, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Timeline drag/hover interaction
+  let draggingTL = false;
+  function tlEventTime(e) {
+    const rect = timelineCanvas.getBoundingClientRect();
+    const p = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+    return { t: p * DURATION, x: Math.max(0, Math.min(rect.width, e.clientX - rect.left)), w: rect.width };
+  }
+
+  timelineWrap.addEventListener("pointerdown", e => {
+    draggingTL = true;
+    timelineWrap.setPointerCapture(e.pointerId);
+    const { t } = tlEventTime(e);
+    seekTo(t);
+  });
+
+  timelineWrap.addEventListener("pointermove", e => {
+    const { t, x, w } = tlEventTime(e);
+    if (draggingTL) seekTo(t);
+    const st = sampleEmotion(t);
+    const ints = normalizeInts(st.scoresFloat, DIMS.map(d => d.id));
+    const topId = Object.keys(ints).sort((a, b) => ints[b] - ints[a])[0];
+    const d = DIM_MAP[topId];
+    tlTooltip.style.left = `${Math.max(80, Math.min(w - 80, x))}px`;
+    tlTooltip.innerHTML = `<strong class="num">${fmtSecTenths(t)}</strong> · <span style="color:${d.color}">${d.label} ${ints[topId]}%</span> · ${esc(st.kf.comment.slice(0, 14))}`;
+    tlTooltip.classList.add("show");
+  });
+
+  timelineWrap.addEventListener("pointerup", () => { draggingTL = false; });
+  timelineWrap.addEventListener("pointerleave", () => {
+    if (!draggingTL) tlTooltip.classList.remove("show");
+  });
+
+  // Draw 2D Valence-Arousal phase space trajectory
+  let vaPoints = [];
+  function drawVA(curT) {
+    const { ctx, w, h } = prepCanvas(vaCanvas);
+    ctx.clearRect(0, 0, w, h);
+
+    const pad = 22;
+    const pw = w - pad * 2;
+    const ph = h - pad * 2;
+    const toX = v => pad + ((v + 1) / 2) * pw;
+    const toY = a => pad + (1 - Math.max(0, Math.min(1, a))) * ph;
+
+    // Crosshairs
+    ctx.strokeStyle = "rgba(148,163,184,0.16)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(pad, toY(0.5)); ctx.lineTo(w - pad, toY(0.5));
+    ctx.moveTo(toX(0), pad); ctx.lineTo(toX(0), h - pad);
+    ctx.stroke();
+
+    // Quadrant labels
+    ctx.font = "10px system-ui, sans-serif";
+    ctx.fillStyle = "rgba(148,163,184,0.52)";
+    ctx.textAlign = "left"; ctx.fillText("激动负面 · 破防", pad + 3, pad + 11);
+    ctx.textAlign = "right"; ctx.fillText("激动正面 · 玩梗", w - pad - 3, pad + 11);
+    ctx.textAlign = "left"; ctx.fillText("低落负面 · 无语", pad + 3, h - pad - 4);
+    ctx.textAlign = "right"; ctx.fillText("平和正面 · 期待", w - pad - 3, h - pad - 4);
+
+    // Axis captions
+    ctx.textAlign = "center";
+    ctx.fillStyle = "rgba(148,163,184,0.65)";
+    ctx.fillText("效价（消极 ← → 积极）", w / 2, h - 6);
+
+    // Sample full trajectory
+    vaPoints = [];
+    for (let i = 0; i <= 140; i++) {
+      const t = (i / 140) * OUTRO_START;
+      const st = sampleEmotion(t);
+      const topId = DIMS.reduce((best, d) => (st.scoresFloat[d.id] > st.scoresFloat[best] ? d.id : best), DIMS[0].id);
+      vaPoints.push({ t, x: toX(st.valence), y: toY(st.arousal), color: DIM_MAP[topId].color });
+    }
+
+    // Faint future path
+    ctx.beginPath();
+    vaPoints.forEach((pt, i) => { if (i === 0) ctx.moveTo(pt.x, pt.y); else ctx.lineTo(pt.x, pt.y); });
+    ctx.strokeStyle = "rgba(148,163,184,0.22)";
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    // Traversed path colored per segment
+    for (let i = 1; i < vaPoints.length; i++) {
+      if (vaPoints[i].t > curT) break;
+      ctx.beginPath();
+      ctx.moveTo(vaPoints[i - 1].x, vaPoints[i - 1].y);
+      ctx.lineTo(vaPoints[i].x, vaPoints[i].y);
+      ctx.strokeStyle = vaPoints[i].color;
+      ctx.lineWidth = 2.4;
+      ctx.stroke();
+    }
+
+    // Keyframe dots
+    for (const kf of DATA.keyframes) {
+      if (kf.outro) continue;
+      const topId = DIMS.reduce((best, d) => (kf.scores[d.id] > kf.scores[best] ? d.id : best), DIMS[0].id);
+      ctx.fillStyle = kf.t <= curT ? DIM_MAP[topId].color : "rgba(148,163,184,0.4)";
+      ctx.beginPath();
+      ctx.arc(toX(kf.valence), toY(kf.arousal), 2.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Current glowing dot
+    const cur = sampleEmotion(Math.min(curT, OUTRO_START));
+    const cx = toX(cur.valence);
+    const cy = toY(cur.arousal);
+    const domId = DIMS.reduce((best, d) => (cur.scoresFloat[d.id] > cur.scoresFloat[best] ? d.id : best), DIMS[0].id);
+    const col = DIM_MAP[domId].color;
+
+    ctx.fillStyle = col;
+    ctx.globalAlpha = 0.25;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 10, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 4.8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+  }
+
+  vaWrap.addEventListener("click", e => {
+    const rect = vaCanvas.getBoundingClientRect();
+    const mx = e.clientX - rect.left;
+    const my = e.clientY - rect.top;
+    let best = null;
+    let bestD = Infinity;
+    for (const pt of vaPoints) {
+      const d = Math.hypot(pt.x - mx, pt.y - my);
+      if (d < bestD) { bestD = d; best = pt; }
+    }
+    if (best && bestD < 28) {
+      seekTo(best.t);
+      showToast(`已跳至轨迹节点 ${fmtSecTenths(best.t)}`);
+    }
+  });
+
+  // Main real-time UI update loop
+  let lastCanvasDraw = 0;
+
+  function updateUI(t, force) {
+    t = Math.max(0, Math.min(DURATION, t));
+    const st = sampleEmotion(t);
+    const prevSt = sampleEmotion(Math.max(0, t - 1.0));
+
+    // Clock readouts
+    videoShell.classList.toggle("at-start", video.paused && t < 0.05);
+    curTime.textContent = fmtSecTenths(t);
+    panelCur.textContent = fmtSec(t);
+
+    // Choose active items (12 or 6)
+    const activeIds = modeDim === "12" ? DIMS.map(d => d.id) : GROUPS.map(g => g.id);
+    const floatScores = modeDim === "12" ? st.scoresFloat : rollup6(st.scoresFloat);
+    const prevFloats = modeDim === "12" ? prevSt.scoresFloat : rollup6(prevSt.scoresFloat);
+    const intScores = normalizeInts(floatScores, activeIds);
+    const sumVal = activeIds.reduce((acc, id) => acc + intScores[id], 0);
+    sumBadge.textContent = `合计 ${sumVal}%`;
+
+    // Dominant in active mode
+    let domId = activeIds[0];
+    for (const id of activeIds) if (intScores[id] > intScores[domId]) domId = id;
+    const domMeta = modeDim === "12" ? DIM_MAP[domId] : GROUP_MAP[domId];
+    const domInk = contrastInk(domMeta.color);
+
+    // Order for bars
+    const orderedIds = sortMode === "rank"
+      ? [...activeIds].sort((a, b) => (floatScores[b] - floatScores[a]) || (activeIds.indexOf(a) - activeIds.indexOf(b)))
+      : activeIds;
+    const orderKey = orderedIds.join(",");
+    const step = modeDim === "12" ? ROW_STEP_12 : ROW_STEP_6;
+
+    orderedIds.forEach((id, idx) => {
+      const r = rowPool[id];
+      if (!r) return;
+      if (force || orderKey !== lastOrderKey) {
+        r.el.style.transform = `translateY(${idx * step}px)`;
+      }
+      const pctInt = intScores[id];
+      r.fill.style.width = `${Math.max(pctInt > 0 ? 1.5 : 0, floatScores[id]).toFixed(2)}%`;
+      r.pct.textContent = `${pctInt}%`;
+      r.el.classList.toggle("dominant", id === domId);
+      const diff = floatScores[id] - prevFloats[id];
+      if (diff > 2.2) {
+        r.trend.textContent = "▲";
+        r.trend.className = "emo-trend up";
+      } else if (diff < -2.2) {
+        r.trend.textContent = "▼";
+        r.trend.className = "emo-trend down";
+      } else {
+        r.trend.textContent = "";
+        r.trend.className = "emo-trend";
+      }
+    });
+    lastOrderKey = orderKey;
+
+    // Update face tracking overlay box (mapped to the object-fit:contain video rect, never black bars)
+    const face = sampleFace(t);
+    const stageW = videoShell.clientWidth;
+    const stageH = videoShell.clientHeight;
+    if (face && stageW > 0 && stageH > 0) {
+      const vw = video.videoWidth || 0;
+      const vh = video.videoHeight || 0;
+      let ox = 0, oy = 0, rw = stageW, rh = stageH;
+      if (vw > 0 && vh > 0) {
+        const vr = vw / vh, sr = stageW / stageH;
+        if (vr > sr) { rh = stageW / vr; oy = (stageH - rh) / 2; }
+        else { rw = stageH * vr; ox = (stageW - rw) / 2; }
+      }
+      const [bx, by, bw, bh] = face.box;
+      const px = ox + bx * rw;
+      const py = oy + by * rh;
+      const pw = bw * rw;
+      const ph = bh * rh;
+      faceBox.style.transform = `translate3d(${px.toFixed(1)}px, ${py.toFixed(1)}px, 0)`;
+      faceBox.style.width = `${pw.toFixed(1)}px`;
+      faceBox.style.height = `${ph.toFixed(1)}px`;
+      faceBox.style.setProperty("--box-color", domMeta.color);
+      faceBox.style.setProperty("--box-ink", domInk);
+      faceBox.classList.add("visible");
+
+      // Position pill cleanly above the box; when too close to top edge, place to the right (or left if near right edge)
+      const nearTop = py < 44;
+      const roomRight = ox + rw - (px + pw) > 120 || stageW - (px + pw) > 120;
+      facePill.classList.toggle("below", false);
+      facePill.classList.toggle("side-right", nearTop && roomRight);
+      facePill.classList.toggle("side-left", nearTop && !roomRight);
+      pillLabel.textContent = domMeta.label;
+      pillPct.textContent = `${intScores[domId]}%`;
+      if (lastPillId !== domId) {
+        const ringBg = domInk === "#0b0d11" ? "rgba(11,13,17,0.16)" : "rgba(255,255,255,0.22)";
+        pillIcon.innerHTML = faceSvg(domId, ringBg, domInk);
+        lastPillId = domId;
+      }
+      cuePose.textContent = describeYaw(face.yaw, t);
+    } else {
+      faceBox.classList.remove("visible");
+      cuePose.textContent = describeYaw(0, t);
+    }
+
+    // Commentary & stage badge
+    if (force || st.kfIdx !== lastCueKfIdx) {
+      lastCueKfIdx = st.kfIdx;
+      commentText.textContent = st.kf.comment;
+      quoteText.textContent = st.kf.quote;
+      cueFace.textContent = st.kf.face;
+      cueVoice.textContent = st.kf.voice;
+      cueBuddy.textContent = st.kf.buddy;
+    }
+    commentaryBox.style.borderLeftColor = domMeta.color;
+    document.documentElement.style.setProperty("--accent", domMeta.color);
+
+    if (t >= OUTRO_START - 0.04) {
+      stageBadgeText.textContent = STAGE_LABELS.outro;
+      stageBadge.classList.add("show");
+    } else if (inFreeze(t)) {
+      stageBadgeText.textContent = STAGE_LABELS.freeze;
+      stageBadge.classList.add("show");
+    } else if (CUTS.some(c => Math.abs(t - c) < 0.75)) {
+      stageBadgeText.textContent = STAGE_LABELS.cut;
+      stageBadge.classList.add("show");
+    } else {
+      stageBadge.classList.remove("show");
+    }
+
+    // Gauges
+    gValText.textContent = `${st.valence >= 0 ? "+" : ""}${st.valence.toFixed(2)}`;
+    const valPct = Math.abs(st.valence) * 50;
+    gValFill.style.left = st.valence >= 0 ? "50%" : `${50 - valPct}%`;
+    gValFill.style.width = `${valPct.toFixed(1)}%`;
+    gValFill.style.background = st.valence >= 0 ? "#4ade80" : "#ff4d7d";
+
+    const aroPct = Math.round(st.arousal * 100);
+    gAroText.textContent = `${aroPct}%`;
+    gAroFill.style.left = "0%";
+    gAroFill.style.width = `${aroPct}%`;
+    gAroFill.style.background = aroPct > 70 ? "#ff4d7d" : aroPct > 48 ? "#fbbf24" : "#38bdf8";
+
+    const draPct = Math.round(st.drama);
+    gDraText.textContent = `${draPct}%`;
+    gDraFill.style.left = "0%";
+    gDraFill.style.width = `${draPct}%`;
+    gDraFill.style.background = domMeta.color;
+
+    // Active chapter chip
+    let activeCh = 0;
+    for (let i = 0; i < chapterChips.length; i++) {
+      if (t >= chapterChips[i].t - 0.1) activeCh = i;
+    }
+    chapterChips.forEach((ch, i) => ch.el.classList.toggle("active", i === activeCh));
+
+    // Redraw canvases smoothly (~30Hz max during playback, instant on seek/force)
+    const now = performance.now();
+    if (force || now - lastCanvasDraw > 32) {
+      lastCanvasDraw = now;
+      drawTimeline(t);
+      drawVA(t);
+    }
+  }
+
+  function loop() {
+    if (!video.paused && !video.ended) {
+      updateUI(video.currentTime || 0, false);
+    }
+    rafId = requestAnimationFrame(loop);
+  }
+  rafId = requestAnimationFrame(loop);
+
+  video.addEventListener("seeked", () => updateUI(video.currentTime || 0, true));
+  video.addEventListener("timeupdate", () => {
+    if (video.paused) updateUI(video.currentTime || 0, true);
+  });
+
+  window.addEventListener("resize", () => {
+    drawTimeline(video.currentTime || 0);
+    drawVA(video.currentTime || 0);
+    updateUI(video.currentTime || 0, true);
+  });
+
+  // Keyboard shortcuts
+  document.addEventListener("keydown", e => {
+    const tag = (e.target && e.target.tagName) || "";
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
+      if (e.key === "Escape") closeDrawer();
+      return;
+    }
+    if (e.key === " ") {
+      e.preventDefault();
+      togglePlay();
+    } else if (e.key === "ArrowLeft") {
+      e.preventDefault();
+      seekTo((video.currentTime || 0) - (e.shiftKey ? 0.2 : 2));
+    } else if (e.key === "ArrowRight") {
+      e.preventDefault();
+      seekTo((video.currentTime || 0) + (e.shiftKey ? 0.2 : 2));
+    } else if (e.key === "b" || e.key === "B") {
+      btnTrack.click();
+    } else if (e.key === "m" || e.key === "M") {
+      btnMute.click();
+    } else if (e.key === "1") {
+      setLayoutMode(false);
+    } else if (e.key === "2") {
+      setLayoutMode(true);
+    } else if (e.key === "Escape") {
+      closeDrawer();
+    }
+  });
+
+  // Quick Keyframe Editor Drawer
+  let editingKfIdx = 0;
+
+  function populateKfSelect() {
+    kfSelect.innerHTML = DATA.keyframes.map((kf, i) =>
+      `<option value="${i}">${fmtSecTenths(kf.t)} · ${esc(kf.comment.slice(0, 18))}</option>`
+    ).join("");
+  }
+
+  function loadEditorKf(idx) {
+    editingKfIdx = idx;
+    kfSelect.value = String(idx);
+    const kf = DATA.keyframes[idx];
+    editComment.value = kf.comment;
+    editQuote.value = kf.quote;
+    sliderGrid.innerHTML = DIMS.map(d => {
+      const val = kf.scores[d.id] || 0;
+      return `
+        <div class="slider-row" style="--row-color:${d.color}">
+          <span>${d.label}</span>
+          <input type="range" min="0" max="100" value="${val}" data-dim="${d.id}" />
+          <span class="num" style="text-align:right;" id="slv-${d.id}">${val}%</span>
+        </div>
+      `;
+    }).join("");
+    sliderGrid.querySelectorAll("input[type='range']").forEach(inp => {
+      inp.addEventListener("input", () => {
+        const cur = DATA.keyframes[editingKfIdx];
+        const raw = {};
+        sliderGrid.querySelectorAll("input[type='range']").forEach(el => {
+          raw[el.dataset.dim] = parseFloat(el.value) || 0;
+        });
+        const norm = normalizeInts(raw, DIMS.map(d => d.id));
+        cur.scores = norm;
+        cur.valence = Number(DIMS.reduce((s, d) => s + (norm[d.id] / 100) * d.valence, 0).toFixed(3));
+        cur.arousal = Number(DIMS.reduce((s, d) => s + (norm[d.id] / 100) * d.arousal, 0).toFixed(3));
+        DIMS.forEach(d => {
+          const lb = document.getElementById(`slv-${d.id}`);
+          if (lb) lb.textContent = `${norm[d.id]}%`;
+        });
+        renderPeakButtons();
+        updateUI(cur.t, true);
+      });
+    });
+  }
+
+  function openDrawer() {
+    populateKfSelect();
+    const cur = sampleEmotion(video.currentTime || 0);
+    loadEditorKf(cur.kfIdx);
+    editorDrawer.classList.add("open");
+    scrim.classList.add("show");
+  }
+
+  function closeDrawer() {
+    editorDrawer.classList.remove("open");
+    scrim.classList.remove("show");
+  }
+
+  btnEdit.addEventListener("click", openDrawer);
+  btnCloseDrawer.addEventListener("click", closeDrawer);
+  scrim.addEventListener("click", closeDrawer);
+
+  kfSelect.addEventListener("change", () => {
+    const idx = parseInt(kfSelect.value, 10) || 0;
+    loadEditorKf(idx);
+    seekTo(DATA.keyframes[idx].t);
+  });
+
+  editComment.addEventListener("input", () => {
+    DATA.keyframes[editingKfIdx].comment = editComment.value;
+    lastCueKfIdx = -1;
+    updateUI(video.currentTime || 0, true);
+  });
+
+  editQuote.addEventListener("input", () => {
+    DATA.keyframes[editingKfIdx].quote = editQuote.value;
+    lastCueKfIdx = -1;
+    updateUI(video.currentTime || 0, true);
+  });
+
+  btnResetKf.addEventListener("click", () => {
+    DATA = JSON.parse(JSON.stringify(ORIGINAL_DATA));
+    populateKfSelect();
+    loadEditorKf(editingKfIdx);
+    renderPeakButtons();
+    lastCueKfIdx = -1;
+    updateUI(video.currentTime || 0, true);
+    showToast("已恢复原始分析数据");
+  });
+
+  function exportJson() {
+    const blob = new Blob([JSON.stringify(DATA, null, 2)], { type: "application/json;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "emotion_data_edited.json";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    showToast("已导出 JSON 文件");
+  }
+  btnExport.addEventListener("click", exportJson);
+  btnExportDrawer.addEventListener("click", exportJson);
+
+  // Import an edited export (or a re-run) without touching the API again.
+  btnImport.addEventListener("click", () => importFile.click());
+  importFile.addEventListener("change", () => {
+    const f = importFile.files && importFile.files[0];
+    if (!f) return;
+    f.text().then(txt => {
+      const obj = JSON.parse(txt);
+      if (!obj || !Array.isArray(obj.keyframes) || !obj.keyframes.length) throw new Error("缺少 keyframes");
+      DATA = obj;
+      buildBarPool();
+      buildChapterChips();
+      renderPeakButtons();
+      lastCueKfIdx = -1;
+      updateUI(video.currentTime || 0, true);
+      showToast(`已导入：${obj.keyframes.length} 个关键帧`);
+    }).catch(e => showToast(`导入失败：${e.message}`));
+    importFile.value = "";
+  });
+
+  // Initial render
+  updateUI(0, true);
+})();
+</script>
+</body>
+</html>

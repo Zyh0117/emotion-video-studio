@@ -1,0 +1,6 @@
+opencv-python-headless>=4.9
+numpy>=1.26
+faster-whisper>=1.1
+av>=12.0
+onnxruntime>=1.18
+websocket-client>=1.6
