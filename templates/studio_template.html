@@ -715,7 +715,21 @@
     color: var(--muted);
   }
 
-  /* Ranked / Animated Emotion Bars */
+  /* Ranked / Animated Emotion Bars (scrollable when > 14 dimensions) */
+  .bars-scroll {
+    max-height: 368px;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding-right: 4px;
+    scrollbar-width: thin;
+    scrollbar-color: var(--border-strong) transparent;
+  }
+  .bars-scroll::-webkit-scrollbar { width: 5px; }
+  .bars-scroll::-webkit-scrollbar-track { background: transparent; }
+  .bars-scroll::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 999px; }
+  .bars-scroll::-webkit-scrollbar-thumb:hover { background: var(--muted); }
+  body.mode-vertical .bars-scroll { max-height: 300px; }
+
   .bars-stage {
     position: relative;
     width: 100%;
@@ -1336,7 +1350,9 @@
         </div>
       </div>
 
-      <div class="bars-stage" id="barsStage" aria-live="off"></div>
+      <div class="bars-scroll" id="barsScroll">
+        <div class="bars-stage" id="barsStage" aria-live="off"></div>
+      </div>
 
       <div class="panel-foot">
         <span class="mini-hint">点击任意情绪条可跳至峰值时刻 · 占比总和恒为 100%</span>
@@ -1457,6 +1473,12 @@ window.__FACE_TRACK__ = /*__FACE_TRACK__*/null;
       tense:      `<path d="M5.8 8.5c1-.7 2-.7 3 0M11.2 8.5c1-.7 2-.7 3 0" stroke="${stroke}" stroke-width="1.4" fill="none" stroke-linecap="round"/><circle cx="7.4" cy="10.5" r="0.95" fill="${stroke}"/><circle cx="12.6" cy="10.5" r="0.95" fill="${stroke}"/><path d="M7 14.1h6" stroke="${stroke}" stroke-width="1.5" stroke-linecap="round"/>`,
       sad:        `<path d="M5.7 8.4c1.1-.1 2.1-.6 2.9-1.3M11.4 7.1c.8.7 1.8 1.2 2.9 1.3" stroke="${stroke}" stroke-width="1.4" fill="none" stroke-linecap="round"/><circle cx="7.4" cy="10.4" r="1" fill="${stroke}"/><circle cx="12.6" cy="10.4" r="1" fill="${stroke}"/><path d="M7 14.8c1.4-1.5 4.6-1.5 6 0" stroke="${stroke}" stroke-width="1.5" fill="none" stroke-linecap="round"/><path d="M13.8 11.7c.4.6.7 1.1.7 1.4a.7.7 0 0 1-1.4 0c0-.3.3-.8.7-1.4Z" fill="${stroke}"/>`,
       shock:      `<path d="M5.9 6.9c.9-.7 2-.7 2.8-.1M11.3 6.8c.8-.6 1.9-.6 2.8.1" stroke="${stroke}" stroke-width="1.4" fill="none" stroke-linecap="round"/><circle cx="7.4" cy="9.6" r="1.1" fill="${stroke}"/><circle cx="12.6" cy="9.6" r="1.1" fill="${stroke}"/><ellipse cx="10" cy="13.8" rx="1.9" ry="2.2" fill="${stroke}"/>`,
+      hype:       `<path d="M5.6 7.5 8.8 9.1M14.4 7.5 11.2 9.1" stroke="${stroke}" stroke-width="1.5" stroke-linecap="round"/><path d="M7.3 8.9l.4 1 1 .4-1 .4-.4 1-.4-1-1-.4 1-.4Z" fill="${stroke}"/><path d="M12.7 8.9l.4 1 1 .4-1 .4-.4 1-.4-1-1-.4 1-.4Z" fill="${stroke}"/><path d="M6.4 13.1c1.3 2.8 5.9 2.8 7.2 0Z" fill="${stroke}"/>`,
+      admire:     `<path d="M5.6 7.6c.9-.7 2-.7 2.9 0M11.5 7.6c.9-.7 2-.7 2.9 0" stroke="${stroke}" stroke-width="1.4" fill="none" stroke-linecap="round"/><circle cx="7.4" cy="10" r="1.2" fill="${stroke}"/><circle cx="12.6" cy="10" r="1.2" fill="${stroke}"/><circle cx="7.8" cy="9.6" r="0.4" fill="${fill}"/><circle cx="13" cy="9.6" r="0.4" fill="${fill}"/><path d="M7.2 13.3c1.6 1.6 4 1.6 5.6 0" stroke="${stroke}" stroke-width="1.5" fill="none" stroke-linecap="round"/>`,
+      proud:      `<path d="M5.8 8.3c.8-.9 2-.9 2.8 0M11.4 8.3c.8-.9 2-.9 2.8 0" stroke="${stroke}" stroke-width="1.4" fill="none" stroke-linecap="round"/><path d="M6.3 10.3c.6-.7 1.6-.7 2.2 0M11.5 10.3c.6-.7 1.6-.7 2.2 0" stroke="${stroke}" stroke-width="1.4" fill="none" stroke-linecap="round"/><path d="M7.2 13.2c1.8 1.5 4.2 1.1 5.6-.4" stroke="${stroke}" stroke-width="1.5" fill="none" stroke-linecap="round"/>`,
+      moved:      `<path d="M5.7 8.1c1-.9 2.2-.9 3.1-.1M11.2 8c.9-.8 2.1-.8 3.1.1" stroke="${stroke}" stroke-width="1.4" fill="none" stroke-linecap="round"/><path d="M6.2 10.2c.6-.8 1.8-.8 2.4 0M11.4 10.2c.6-.8 1.8-.8 2.4 0" stroke="${stroke}" stroke-width="1.4" fill="none" stroke-linecap="round"/><path d="M7.4 13.6c1.5 1.3 3.7 1.3 5.2 0" stroke="${stroke}" stroke-width="1.4" fill="none" stroke-linecap="round"/><path d="M6.1 11.4c.3.5.5.8.5 1.1a.55.55 0 0 1-1.1 0c0-.3.2-.6.6-1.1Z" fill="${stroke}"/>`,
+      embarrassed:`<path d="M5.7 8.6c1-.4 2-.6 2.9-.3M11.4 8.3c.9-.3 1.9-.1 2.9.3" stroke="${stroke}" stroke-width="1.4" fill="none" stroke-linecap="round"/><circle cx="7.4" cy="10.4" r="0.9" fill="${stroke}"/><circle cx="12.6" cy="10.4" r="0.9" fill="${stroke}"/><path d="M7.2 14c1-.6 2-.6 2.8 0 .8.6 1.8.6 2.8 0" stroke="${stroke}" stroke-width="1.4" fill="none" stroke-linecap="round"/><path d="M14.3 6.2c.5.7.9 1.3.9 1.8a.9.9 0 0 1-1.8 0c0-.5.4-1.1.9-1.8Z" fill="${stroke}"/>`,
+      relieved:   `<path d="M5.9 9.2c.7.6 1.9.6 2.6 0M11.5 9.2c.7.6 1.9.6 2.6 0" stroke="${stroke}" stroke-width="1.5" fill="none" stroke-linecap="round"/><path d="M7.4 13c1.5 1.4 3.7 1.4 5.2 0" stroke="${stroke}" stroke-width="1.5" fill="none" stroke-linecap="round"/>`,
       delight:    `<path d="M5.6 7.4c.9-.9 2.2-1 3-.3M11.4 7.1c.8-.7 2.1-.6 3 .3" stroke="${stroke}" stroke-width="1.4" fill="none" stroke-linecap="round"/><path d="M7.3 8.8l.45 1.15 1.15.45-1.15.45-.45 1.15-.45-1.15-1.15-.45 1.15-.45Z" fill="${stroke}"/><path d="M12.7 8.8l.45 1.15 1.15.45-1.15.45-.45 1.15-.45-1.15-1.15-.45 1.15-.45Z" fill="${stroke}"/><path d="M6.9 13c1.3 2.5 4.9 2.5 6.2 0Z" fill="${stroke}"/>`,
       focused:    `<circle cx="7.4" cy="9.4" r="1.05" fill="${stroke}"/><circle cx="12.6" cy="9.4" r="1.05" fill="${stroke}"/><path d="M6.1 7.6h2.6M11.3 7.6h2.6" stroke="${stroke}" stroke-width="1.3" stroke-linecap="round"/><line x1="7.8" y1="13.6" x2="12.2" y2="13.6" stroke="${stroke}" stroke-width="1.5" stroke-linecap="round"/>`,
       calm:       `<circle cx="7.4" cy="9.4" r="1.05" fill="${stroke}"/><circle cx="12.6" cy="9.4" r="1.05" fill="${stroke}"/><path d="M7.3 13.1c1.6.9 3.8.9 5.4 0" stroke="${stroke}" stroke-width="1.5" fill="none" stroke-linecap="round"/>`,
@@ -2029,8 +2051,8 @@ window.__FACE_TRACK__ = /*__FACE_TRACK__*/null;
     ctx.fillStyle = "#0e1118";
     ctx.fillRect(0, padTop, w, plotH);
 
-    // Draw stacked bands bottom-up (happy -> calm -> shock -> tense -> helpless -> angry)
-    const order = ["happy", "calm", "shock", "tense", "helpless", "angry"];
+    // Draw stacked bands bottom-up dynamically from GROUPS
+    const order = GROUPS.map(g => g.id).reverse();
     const cumul = new Array(stacks.length).fill(0);
     for (const gid of order) {
       const g = GROUP_MAP[gid];

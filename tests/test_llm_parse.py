@@ -30,6 +30,17 @@ class DimensionTests(unittest.TestCase):
         self.assertEqual(dimensions.ALIASES["紧张"], "tense")
         self.assertEqual(dimensions.ALIASES["好笑"], "amused")
         self.assertEqual(dimensions.ALIASES["玩味"], "amused")
+        self.assertEqual(dimensions.ALIASES["爆发"], "outburst")
+        self.assertEqual(dimensions.ALIASES["暴怒"], "outburst")
+        self.assertEqual(dimensions.ALIASES["燃爆"], "hype")
+        self.assertEqual(dimensions.ALIASES["佩服"], "admire")
+        self.assertEqual(dimensions.ALIASES["得意"], "proud")
+        self.assertEqual(dimensions.ALIASES["感动"], "moved")
+        self.assertEqual(dimensions.ALIASES["尴尬"], "embarrassed")
+        self.assertEqual(dimensions.ALIASES["释然"], "relieved")
+        self.assertEqual(len(dimensions.DIMENSIONS), 22)
+        self.assertGreater(dimensions.DIM_MAP["hype"]["valence"], 0.7)
+        self.assertLess(dimensions.DIM_MAP["outburst"]["valence"], -0.7)
 
     def test_group_labels_come_from_groups(self):
         self.assertTrue(all(d["groupLabel"] == next(g["label"] for g in dimensions.GROUPS if g["id"] == d["group"]) for d in dimensions.DIMENSIONS))
