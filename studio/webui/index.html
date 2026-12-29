@@ -443,8 +443,9 @@
     });
   }
   function applyConfig(cfg, presets, dPresets) {
+    if (presets) savedPresets = presets;
     if (dPresets) densityPresets = dPresets;
-    fillPresets(presets, cfg);
+    fillPresets(presets || savedPresets, cfg);
     $("baseUrl").value = cfg.llm.base_url || ""; $("model").value = cfg.llm.model || "";
     $("protocol").value = cfg.llm.protocol || "openai";
     $("images").value = cfg.llm.images || "auto";
@@ -457,7 +458,7 @@
     const badge = $("keyBadge"); badge.textContent = cfg.llm.api_key ? "API Key 已就绪" : "未配置 API Key（可先模拟试跑）";
     badge.className = "badge " + (cfg.llm.api_key ? "ok" : "warn");
   }
-  let allJobs = [], storagePaths = null;
+  let allJobs = [], storagePaths = null, savedPresets = null;
 
   function fmtSize(bytes) {
     bytes = Number(bytes || 0);
@@ -512,7 +513,7 @@
     try {
       await api("/api/config", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(settingsPayload(!!$("apiKey").value.trim())) });
       $("apiKey").value = "";
-      const r = await api("/api/test");
+      const r = await api("/api/test", post({}));
       out.textContent = `✓ ${r.model || ""} ${r.seconds}s 回复：${r.reply || ""}`;
     } catch (e) { out.textContent = `✗ ${e.message}`; }
   });
