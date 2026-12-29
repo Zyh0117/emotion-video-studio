@@ -18,7 +18,7 @@ from pathlib import Path
 
 from studio import dimensions, features
 from studio.llm import prompts
-from studio.llm.client import CancelledError, ContentFilterError, LLMError, Client
+from studio.llm.client import CancelledError, ContentFilterError, LLMError, Client, is_realtime_model
 from studio.llm.parse import extract_json, parse_global, parse_keyframe, weights_from
 
 OUTRO_WEIGHTS = {"calm": 60, "amused": 25, "focused": 15}
@@ -71,10 +71,8 @@ def _is_fatal_config_error(msg):
 
 def _model_hint(model):
     low = (model or "").lower()
-    if "realtime" in low:
-        return "（带 -realtime 的模型是 WebSocket 实时语音接口，不支持 HTTP chat/completions，请改用 qwen3.8-omni-flash）"
     if "-tts" in low or "-asr" in low:
-        return "（这是语音合成/转写专用模型，不支持对话标注，请改用 qwen3.8-omni-flash）"
+        return "（这是语音合成/转写专用模型，不支持对话标注，请改用 qwen3.8-omni-flash 或 qwen3.8-omni-flash-realtime）"
     return ""
 
 
@@ -138,7 +136,11 @@ class Analyzer:
         return "unknown" if self.vision is None else ("images" if self.vision else "text")
 
     # ------------------------------------------------------------------ helpers
-    def _call(self, messages, images, max_tokens, label, audio=None, stream=False):
+    def _call(self, messages, images, max_tokens, label, audio=None, stream=False,
+              pcm=None, image_times=None, window_t0=0.0):
+        if pcm is not None:
+            return self.client.chat(messages, images=images, pcm=pcm, image_times=image_times, window_t0=window_t0,
+                                    stream=stream, max_tokens=max_tokens, label=label)["text"]
         if audio is not None or stream:
             return self.client.chat(messages, images=images, audio=audio, stream=stream, max_tokens=max_tokens, label=label)["text"]
         return self.client.chat(messages, images=images, max_tokens=max_tokens, label=label)["text"]
@@ -407,7 +409,7 @@ class Analyzer:
         return res
 
     # ------------------------------------------------------------------ omni mode
-    def _omni_frame_jpeg(self, kf, width=540):
+    def _omni_frame_jpeg(self, kf, width=540, quality=82):
         """Load the crisp center frame of `kf`, resize to `width`, stamp timestamp badge."""
         if not self.job_dir:
             return None
@@ -429,7 +431,7 @@ class Analyzer:
         h = max(32, int(round(img.shape[0] * width / max(1, img.shape[1]))))
         small = cv2.resize(img, (width, h), interpolation=cv2.INTER_AREA)
         stamped = _badge(cv2, small, f"t={float(kf['t']):.2f}s")
-        ok, buf = cv2.imencode(".jpg", stamped, [cv2.IMWRITE_JPEG_QUALITY, 82])
+        ok, buf = cv2.imencode(".jpg", stamped, [cv2.IMWRITE_JPEG_QUALITY, quality])
         return buf.tobytes() if ok else None
 
     def _group_omni_windows(self, kfs, max_span=20.0, max_count=6):
@@ -452,29 +454,38 @@ class Analyzer:
         kfs = [kf for _, kf in batch]
         t0 = max(0.0, float(kfs[0]["t"]) - 1.2)
         t1 = min(float(duration), float(kfs[-1]["t"]) + 1.2)
-        mp3 = b""
+        rt = is_realtime_model(self.cfg["llm"].get("model", ""))
+        mp3, pcm = b"", b""
         try:
-            mp3 = probe.extract_audio_mp3(video_path, t0, t1)
+            if rt:
+                pcm = probe.extract_audio_pcm(video_path, t0, t1)
+            else:
+                mp3 = probe.extract_audio_mp3(video_path, t0, t1)
         except Exception:  # noqa: BLE001
-            mp3 = b""
+            mp3, pcm = b"", b""
         imgs = []
         valid_pairs = []
         for orig_i, kf in batch:
-            jb = self._omni_frame_jpeg(kf)
+            jb = self._omni_frame_jpeg(kf, width=480 if rt else 540, quality=76 if rt else 82)
             if jb:
                 imgs.append(jb)
                 valid_pairs.append((orig_i, kf))
         if not valid_pairs:
             return {}, ""
         kfs_ok = [kf for _, kf in valid_pairs]
+        img_ts = [float(kf["t"]) for kf in kfs_ok]
+        has_audio = bool(pcm if rt else mp3)
         label = f"omni{w_idx:02d}"
         messages = [
             {"role": "system", "content": prompts.omni_batch_system()},
-            {"role": "user", "content": prompts.omni_batch_user(kfs_ok, t0, t1, has_audio=bool(mp3))},
+            {"role": "user", "content": prompts.omni_batch_user(kfs_ok, t0, t1, has_audio=has_audio)},
         ]
         obj = None
         try:
-            text = self._call(messages, imgs, 2200, label, audio=mp3 or None, stream=True)
+            if rt:
+                text = self._call(messages, imgs, 2200, label, pcm=pcm, image_times=img_ts, window_t0=t0)
+            else:
+                text = self._call(messages, imgs, 2200, label, audio=mp3 or None, stream=True)
             obj = extract_json(text)
             if not isinstance(obj, dict) or not isinstance(obj.get("items"), list):
                 repair = messages + [{"role": "assistant", "content": text[:4000]}, {"role": "user", "content": prompts.REPAIR}]
@@ -484,10 +495,13 @@ class Analyzer:
         except ContentFilterError:
             safe_msgs = [
                 {"role": "system", "content": prompts.omni_batch_system()},
-                {"role": "user", "content": prompts.omni_batch_user(kfs_ok, t0, t1, has_audio=bool(mp3)) + _SAFE_OUTPUT_HINT},
+                {"role": "user", "content": prompts.omni_batch_user(kfs_ok, t0, t1, has_audio=has_audio) + _SAFE_OUTPUT_HINT},
             ]
             try:
-                obj = extract_json(self._call(safe_msgs, imgs, 2200, label + "-safe", audio=mp3 or None, stream=True))
+                if rt:
+                    obj = extract_json(self._call(safe_msgs, imgs, 2200, label + "-safe", pcm=pcm, image_times=img_ts, window_t0=t0))
+                else:
+                    obj = extract_json(self._call(safe_msgs, imgs, 2200, label + "-safe", audio=mp3 or None, stream=True))
             except CancelledError:
                 raise
             except LLMError as exc:

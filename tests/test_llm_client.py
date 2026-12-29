@@ -430,9 +430,22 @@ class AnalyzerRepairTests(unittest.TestCase):
         self.assertEqual(len(wins), 2)
         self.assertEqual([len(w) for w in wins], [6, 4])
 
-    def test_omni_fatal_404_realtime_raises_with_hint(self):
+    def test_realtime_ws_url_and_fatal_404(self):
+        from studio.llm.client import is_realtime_model, realtime_ws_url
+
+        self.assertTrue(is_realtime_model("qwen3.8-omni-flash-Realtime"))
+        self.assertFalse(is_realtime_model("qwen3.8-omni-flash"))
+        self.assertEqual(
+            realtime_ws_url("https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen3.8-omni-flash-Realtime"),
+            "wss://dashscope.aliyuncs.com/api-ws/v1/realtime?model=qwen3.8-omni-flash-realtime",
+        )
+        self.assertEqual(
+            realtime_ws_url("https://ws123.cn-beijing.maas.aliyuncs.com/compatible-mode/v1", "qwen3.8-omni-flash-realtime"),
+            "wss://ws123.cn-beijing.maas.aliyuncs.com/api-ws/v1/realtime?model=qwen3.8-omni-flash-realtime",
+        )
+
         cfg = synthetic_cfg()
-        cfg["llm"]["model"] = "qwen3.8-omni-flash-Realtime"
+        cfg["llm"]["model"] = "qwen3.8-omni-flash-realtime"
         cfg["llm"]["audio_mode"] = "auto"
 
         class Fail404:
@@ -451,15 +464,14 @@ class AnalyzerRepairTests(unittest.TestCase):
             kfs = [{"idx": 0, "t": 1.0, "frames": [{"path": "f0.jpg"}], "context": {}}]
             with self.assertRaises(LLMError) as ctx:
                 a._one_omni_window(str(jd / "missing.mp4"), 10.0, 0, [(0, kfs[0])])
-            self.assertIn("qwen3.8-omni-flash", str(ctx.exception))
-            self.assertIn("realtime", str(ctx.exception).lower())
+            self.assertIn("404", str(ctx.exception))
 
     def test_stage_b_zero_hits_raises_llm_error(self):
         from unittest import mock as um
         from studio import pipeline
 
         cfg = synthetic_cfg()
-        cfg["llm"]["model"] = "qwen3.8-omni-flash-Realtime"
+        cfg["llm"]["model"] = "bad-tts-model"
         faces, asr = synthetic_job()
         track = {"duration": 10.0, "outro_start": 10.0, "samples": [[0.0, [0.1, 0.1, 0.2, 0.2], 0.0]]}
         kfs = [{"idx": 0, "t": 1.0, "why": "start", "frames": [], "context": {}}]
@@ -489,7 +501,7 @@ class AnalyzerRepairTests(unittest.TestCase):
                 with self.assertRaises(LLMError) as ctx:
                     pipeline.stage_b(job, faces, track, asr, kfs, cfg, mock=False)
             self.assertIn("0/1", str(ctx.exception))
-            self.assertIn("qwen3.8-omni-flash", str(ctx.exception))
+            self.assertIn("语音合成/转写", str(ctx.exception))
             self.assertFalse((Path(d) / "emotion_data.json").exists())
 
 

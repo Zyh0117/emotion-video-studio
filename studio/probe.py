@@ -162,6 +162,37 @@ def extract_audio_mp3(path, t0, t1, sampling_rate=16000):
     return buf.getvalue() if got else b""
 
 
+def extract_audio_pcm(path, t0, t1, sampling_rate=16000):
+    """Extract raw signed-16-bit mono little-endian PCM bytes for [t0, t1] via PyAV (for Realtime WebSocket models)."""
+    import av  # lazy: heavy import
+
+    t0 = max(0.0, float(t0))
+    t1 = max(t0 + 0.1, float(t1))
+    chunks = []
+    with av.open(str(path)) as inp:
+        if not inp.streams.audio:
+            return b""
+        a_in = inp.streams.audio[0]
+        res = av.AudioResampler(format="s16", layout="mono", rate=sampling_rate)
+        try:
+            inp.seek(int(max(0.0, t0 - 1.0) * av.time_base), any_frame=False, backward=True)
+        except Exception:  # noqa: BLE001
+            pass
+        for frame in inp.decode(a_in):
+            if frame.pts is None:
+                continue
+            ft = float(frame.pts * frame.time_base)
+            if ft + (frame.samples / max(1, frame.sample_rate)) < t0:
+                continue
+            if ft > t1 + 0.05:
+                break
+            for rf in res.resample(frame):
+                chunks.append(rf.to_ndarray().tobytes())
+        for rf in res.resample(None):
+            chunks.append(rf.to_ndarray().tobytes())
+    return b"".join(chunks)
+
+
 def load_audio(path, sampling_rate=16000):
     """Mono float32 PCM at `sampling_rate` via PyAV (no ffmpeg executable needed).
 

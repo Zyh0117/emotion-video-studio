@@ -14,12 +14,63 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 import threading
 import time
 import urllib.error
 import urllib.request
+from urllib.parse import urlencode, urlparse
 
 from studio import config
+
+
+def is_realtime_model(model):
+    """True for WebSocket Realtime Omni models (e.g. qwen3.8-omni-flash-realtime)."""
+    return "realtime" in (model or "").lower()
+
+
+def realtime_ws_url(base_url, model):
+    """Derive a DashScope / compatible Realtime WebSocket URL from base_url and model."""
+    b = (base_url or "").strip().rstrip("/")
+    # DashScope expects lowercase model IDs like qwen3.8-omni-flash-realtime.
+    m = re.sub(r"realtime", "realtime", (model or "").strip(), flags=re.I)
+    if b.startswith(("ws://", "wss://")):
+        return b if "model=" in b else f"{b}?{urlencode({'model': m})}"
+    p = urlparse(b)
+    host = p.netloc or ""
+    if "dashscope" in host.lower() or "maas.aliyuncs.com" in host.lower():
+        scheme = "ws" if p.scheme == "http" else "wss"
+        return f"{scheme}://{host}/api-ws/v1/realtime?{urlencode({'model': m})}"
+    scheme = "ws" if p.scheme == "http" else "wss"
+    return f"{scheme}://{host}/v1/realtime?{urlencode({'model': m})}"
+
+
+def _cap_jpeg_bytes(img_bytes, max_raw=180_000):
+    """Keep JPEG raw bytes under DashScope Realtime's 256 KB base64 limit."""
+    if not img_bytes or len(img_bytes) <= max_raw:
+        return img_bytes
+    try:
+        import cv2
+        import numpy as np
+
+        arr = np.frombuffer(img_bytes, dtype=np.uint8)
+        img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+        if img is None:
+            return img_bytes
+        for scale in (1.0, 0.8, 0.65, 0.5, 0.35):
+            if scale < 1.0:
+                h = max(32, int(round(img.shape[0] * scale)))
+                w = max(32, int(round(img.shape[1] * scale)))
+                cur = cv2.resize(img, (w, h), interpolation=cv2.INTER_AREA)
+            else:
+                cur = img
+            for q in (78, 65, 52):
+                ok, buf = cv2.imencode(".jpg", cur, [cv2.IMWRITE_JPEG_QUALITY, q])
+                if ok and len(buf) <= max_raw:
+                    return buf.tobytes()
+    except Exception:  # noqa: BLE001
+        pass
+    return img_bytes
 
 
 class LLMError(RuntimeError):
@@ -93,8 +144,9 @@ class Client:
             self._sleep(min(0.25, rem))
 
     # ------------------------------------------------------------------ public
-    def chat(self, messages, images=None, max_tokens=1500, label="", audio=None, stream=False):
-        """messages: [{"role": "system"|"user", "content": str}, ...]; images: list of JPEG bytes; audio: optional MP3 bytes.
+    def chat(self, messages, images=None, max_tokens=1500, label="", audio=None, stream=False,
+             pcm=None, image_times=None, window_t0=0.0):
+        """messages: [{"role": "system"|"user", "content": str}, ...]; images: list of JPEG bytes; audio: optional MP3 bytes; pcm: optional 16kHz s16 mono PCM bytes (for Realtime WS).
 
         Returns {"text", "usage", "model", "seconds"}.
         """
@@ -102,8 +154,9 @@ class Client:
             raise LLMError("未配置 API 地址或模型名（设置页 → 大模型 API）")
         if not self.api_key:
             raise LLMError("未配置 API Key（设置页 → 大模型 API）")
-        use_stream = bool(stream or ("omni" in self.model.lower() and self.protocol != "anthropic"))
-        body = self._body(messages, images or [], max_tokens, audio=audio, stream=use_stream)
+        realtime = is_realtime_model(self.model) and self.protocol != "anthropic"
+        use_stream = False if realtime else bool(stream or ("omni" in self.model.lower() and self.protocol != "anthropic"))
+        body = None if realtime else self._body(messages, images or [], max_tokens, audio=audio, stream=use_stream)
         last = None
         plain = rate = 0            # failed attempts so far: other reasons / HTTP 429
         while True:
@@ -111,7 +164,10 @@ class Client:
             text, usage, model = None, None, None
             t0 = time.time()
             try:
-                text, usage, model = self._send(body, stream=use_stream)
+                if realtime:
+                    text, usage, model = self._send_realtime(messages, images or [], pcm=pcm, image_times=image_times, window_t0=window_t0)
+                else:
+                    text, usage, model = self._send(body, stream=use_stream)
                 record = {"label": label, "model": model or self.model, "seconds": round(time.time() - t0, 2), **(usage or {})}
                 self.usage_log.append(record)
                 pt = record.get("prompt_tokens")
@@ -172,6 +228,188 @@ class Client:
         with self._serial:
             self._wait_turn()
             return self._post_stream(body) if stream else self._post(body)
+
+    def _send_realtime(self, messages, images, pcm=None, image_times=None, window_t0=0.0):
+        if not self.serialize:
+            return self._post_realtime(messages, images, pcm=pcm, image_times=image_times, window_t0=window_t0)
+        with self._serial:
+            self._wait_turn()
+            return self._post_realtime(messages, images, pcm=pcm, image_times=image_times, window_t0=window_t0)
+
+    def _post_realtime(self, messages, images, pcm=None, image_times=None, window_t0=0.0):
+        """Run one manual-turn multimodal request over DashScope's Realtime WebSocket API."""
+        try:
+            import websocket
+        except ImportError as exc:
+            raise LLMError("缺少 websocket-client 依赖，请执行 pip install websocket-client>=1.6") from exc
+
+        url = realtime_ws_url(self.base_url, self.model)
+        sys_parts = [m["content"] for m in messages if m.get("role") == "system" and m.get("content")]
+        user_parts = []
+        for m in messages:
+            if m.get("role") == "user" and m.get("content"):
+                user_parts.append(str(m["content"]))
+            elif m.get("role") == "assistant" and m.get("content"):
+                user_parts.append(f"[上一轮输出]\n{m['content']}")
+        instructions = "\n\n".join(sys_parts) or "你是一个精准的视频情绪分析助手。"
+        user_text = "\n\n".join(user_parts) or "请分析当前输入。"
+        imgs = [_cap_jpeg_bytes(b) for b in (images or []) if b]
+        pcm_bytes = bytes(pcm) if pcm else b""
+
+        ws = None
+        try:
+            try:
+                ws = websocket.create_connection(
+                    url,
+                    header=[f"Authorization: Bearer {self.api_key}"],
+                    timeout=min(30.0, self.timeout),
+                )
+            except Exception as exc:
+                msg = _redact(str(exc), self.api_key)
+                if "429" in msg:
+                    raise _Retryable(f"HTTP 429: {msg[:200]}", rate_limited=True)
+                if any(code in msg for code in ("401", "403", "404")):
+                    raise LLMError(f"Realtime WebSocket 握手失败：{msg[:260]}")
+                raise _Retryable(f"Realtime 连接失败: {msg[:200]}")
+
+            def recv_ev(deadline):
+                while True:
+                    self._check_stop()
+                    rem = deadline - time.time()
+                    if rem <= 0:
+                        raise _Retryable("Realtime 响应超时")
+                    ws.settimeout(min(0.6, rem))
+                    try:
+                        raw = ws.recv()
+                    except websocket.WebSocketTimeoutException:
+                        continue
+                    except Exception as exc:
+                        raise _Retryable(f"Realtime 接收中断: {_redact(str(exc), self.api_key)[:160]}")
+                    if not raw:
+                        raise _Retryable("Realtime 连接被关闭")
+                    try:
+                        return json.loads(raw)
+                    except ValueError:
+                        continue
+
+            deadline = time.time() + self.timeout
+            # Wait for session.created
+            while True:
+                ev = recv_ev(deadline)
+                et = ev.get("type")
+                if et == "error":
+                    em = _redact(json.dumps(ev.get("error") or ev, ensure_ascii=False)[:300], self.api_key)
+                    if _is_content_filter(em):
+                        raise ContentFilterError(em)
+                    raise LLMError(f"Realtime 错误：{em}")
+                if et == "session.created":
+                    break
+
+            # Configure manual turn detection + text-only output (no wasted TTS audio)
+            ws.send(json.dumps({
+                "type": "session.update",
+                "session": {
+                    "modalities": ["text"],
+                    "instructions": instructions,
+                    "input_audio_format": "pcm",
+                    "turn_detection": None,
+                },
+            }))
+            while True:
+                ev = recv_ev(deadline)
+                et = ev.get("type")
+                if et == "error":
+                    em = _redact(json.dumps(ev.get("error") or ev, ensure_ascii=False)[:300], self.api_key)
+                    raise LLMError(f"Realtime session.update 失败：{em}")
+                if et == "session.updated":
+                    break
+
+            # DashScope requires at least one audio chunk before input_image_buffer.append.
+            need_commit = False
+            if pcm_bytes:
+                need_commit = True
+                chunk = 16000  # 0.5 s @ 16 kHz s16 mono
+                total_chunks = max(1, (len(pcm_bytes) + chunk - 1) // chunk)
+                idx = 0
+                for ci in range(total_chunks):
+                    self._check_stop()
+                    part = pcm_bytes[ci * chunk : (ci + 1) * chunk]
+                    if part:
+                        ws.send(json.dumps({"type": "input_audio_buffer.append", "audio": base64.b64encode(part).decode("ascii")}))
+                    cur_t = float(window_t0) + (ci + 1) * 0.5
+                    while idx < len(imgs):
+                        should_send = (
+                            float(image_times[idx]) <= cur_t + 0.5
+                            if image_times and idx < len(image_times)
+                            else ci == total_chunks - 1
+                        )
+                        if not should_send:
+                            break
+                        ws.send(json.dumps({"type": "input_image_buffer.append", "image": base64.b64encode(imgs[idx]).decode("ascii")}))
+                        idx += 1
+                while idx < len(imgs):
+                    ws.send(json.dumps({"type": "input_image_buffer.append", "image": base64.b64encode(imgs[idx]).decode("ascii")}))
+                    idx += 1
+            elif imgs:
+                need_commit = True
+                ws.send(json.dumps({"type": "input_audio_buffer.append", "audio": base64.b64encode(b"\x00\x00" * 8000).decode("ascii")}))
+                for b in imgs:
+                    ws.send(json.dumps({"type": "input_image_buffer.append", "image": base64.b64encode(b).decode("ascii")}))
+
+            if need_commit:
+                ws.send(json.dumps({"type": "input_audio_buffer.commit"}))
+            ws.send(json.dumps({
+                "type": "conversation.item.create",
+                "item": {
+                    "type": "message",
+                    "role": "user",
+                    "content": [{"type": "input_text", "text": user_text}],
+                },
+            }))
+            ws.send(json.dumps({"type": "response.create"}))
+
+            deltas, final_text, usage = [], "", {}
+            while True:
+                ev = recv_ev(deadline)
+                et = ev.get("type")
+                if et in ("response.text.delta", "response.output_text.delta"):
+                    if ev.get("delta"):
+                        deltas.append(ev["delta"])
+                elif et in ("response.text.done", "response.output_text.done"):
+                    if ev.get("text"):
+                        final_text = ev["text"]
+                elif et == "response.done":
+                    resp_obj = ev.get("response") or {}
+                    st = resp_obj.get("status")
+                    u = resp_obj.get("usage") or {}
+                    if u:
+                        usage = {
+                            "prompt_tokens": u.get("input_tokens"),
+                            "completion_tokens": u.get("output_tokens"),
+                        }
+                    if st == "failed":
+                        det = _redact(json.dumps(resp_obj.get("status_details") or resp_obj, ensure_ascii=False)[:300], self.api_key)
+                        if _is_content_filter(det):
+                            raise ContentFilterError(det)
+                        raise LLMError(f"Realtime 响应失败：{det}")
+                    break
+                elif et == "error":
+                    em = _redact(json.dumps(ev.get("error") or ev, ensure_ascii=False)[:300], self.api_key)
+                    if _is_content_filter(em):
+                        raise ContentFilterError(em)
+                    if "429" in em or "rate" in em.lower() or "throttl" in em.lower():
+                        raise _Retryable(f"HTTP 429: {em[:200]}", rate_limited=True)
+                    raise LLMError(f"Realtime 错误：{em}")
+            text = final_text or "".join(deltas)
+            if not text:
+                raise _Retryable("Realtime 响应为空")
+            return text, usage, self.model
+        finally:
+            if ws is not None:
+                try:
+                    ws.close()
+                except Exception:  # noqa: BLE001
+                    pass
 
     # ----------------------------------------------------------------- private
     def _headers(self, content_type="application/json"):

@@ -398,15 +398,12 @@
 
     const curModel = ($("model").value || "").toLowerCase();
     const mw = $("modelWarn");
-    if (curModel.includes("realtime")) {
+    if (curModel.includes("-tts") || curModel.includes("-asr")) {
       mw.classList.remove("hidden");
-      mw.textContent = `⚠ 模型「${$("model").value}」是实时语音 WebSocket 模型（-realtime），不支持 HTTP chat/completions，调用会返回 404！请在右上角「设置」中改用不带 -realtime 的 qwen3.8-omni-flash。`;
-    } else if (curModel.includes("-tts") || curModel.includes("-asr")) {
-      mw.classList.remove("hidden");
-      mw.textContent = `⚠ 模型「${$("model").value}」是语音合成/转写专用模型，不支持视频情绪标注，请在右上角「设置」中改用 qwen3.8-omni-flash。`;
+      mw.textContent = `⚠ 模型「${$("model").value}」是语音合成/转写专用模型，不支持视频情绪标注，请在右上角「设置」中改用 qwen3.8-omni-flash 或 qwen3.8-omni-flash-realtime。`;
     } else if (curModel.includes("flash") && !curModel.includes("omni")) {
       mw.classList.remove("hidden");
-      mw.textContent = `提示：当前模型为轻量版「${$("model").value}」，微表情与中文解说偏弱且容易触发 429 限流；建议在右上角「设置」中切换到 qwen3.8-omni-flash、glm-4.6v 或 qwen3-vl-plus。`;
+      mw.textContent = `提示：当前模型为轻量版「${$("model").value}」，微表情与中文解说偏弱且容易触发 429 限流；建议在右上角「设置」中切换到 qwen3.8-omni-flash、qwen3.8-omni-flash-realtime、glm-4.6v 或 qwen3-vl-plus。`;
     } else {
       mw.classList.add("hidden");
     }
@@ -839,8 +836,9 @@
     }
     $("kfCount").textContent = j.keyframes ? j.keyframes.length : "…";
     const n = j.keyframes ? j.keyframes.length : 0;
+    const isRt = ($("model").value || "").toLowerCase().includes("realtime");
     const isOmni = ($("audioMode").value === "on") || ($("audioMode").value === "auto" && ($("model").value || "").toLowerCase().includes("omni"));
-    $("calls").textContent = n ? (isOmni ? `${Math.ceil(n / 6) + 1}（原音频滑窗）` : n + 1) : "–";
+    $("calls").textContent = n ? (isRt ? `${Math.ceil(n / 6) + 1}（Realtime WS 音视频滑窗）` : (isOmni ? `${Math.ceil(n / 6) + 1}（原音频滑窗）` : n + 1)) : "–";
     $("imgs").textContent = n ? (isOmni ? `${n}（每帧1张+音频）` : `${n * 2 + 1}`) : "–";
     if (j.asr && !$("transcript").dataset.dirty) {
       $("transcript").value = (j.asr.segments || []).map(s => `[${s.start.toFixed(2)}-${s.end.toFixed(2)}] ${s.text}`).join("\n");
