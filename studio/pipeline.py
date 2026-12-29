@@ -225,9 +225,12 @@ def stage_b(job, faces, track, transcript, kfs, cfg, progress=_noop, mock=False,
         model = cfg["llm"].get("model", "")
         detail = analyzer.error_summary() or "大模型未返回有效情绪标注"
         raise LLMError(f"大模型调用命中 0/{len(kfs)} 帧（模型：{model}）：{detail}{_model_hint(model)}")
-    emotion = emotion_builder.build(kfs, results, global_info, faces, cfg,
-                                    meta={"model": cfg["llm"].get("model", ""), "vision": analyzer.vision_label,
-                                          "errors": analyzer.error_summary(), "calibrated": calibrated})
+    meta = {"model": cfg["llm"].get("model", ""), "vision": analyzer.vision_label,
+            "errors": analyzer.error_summary(), "calibrated": calibrated}
+    rt_asr = getattr(analyzer, "omni_asr", None)
+    if rt_asr:
+        meta["realtime_asr"] = rt_asr
+    emotion = emotion_builder.build(kfs, results, global_info, faces, cfg, meta=meta)
     job.save("emotion_data.json", emotion)
     low = emotion["meta"]["low_confidence"]
     why = f"（{analyzer.error_summary()}）" if analyzer.errors else ""

@@ -110,6 +110,7 @@ class Analyzer:
         self._system = {}
         self.errors = {}
         self.omni_scenes = []
+        self.omni_asr = []
         self._cur_frac = 0.0
         self.audio_mode = str(cfg["llm"].get("audio_mode") or "auto").lower()
 
@@ -136,14 +137,19 @@ class Analyzer:
         return "unknown" if self.vision is None else ("images" if self.vision else "text")
 
     # ------------------------------------------------------------------ helpers
-    def _call(self, messages, images, max_tokens, label, audio=None, stream=False,
-              pcm=None, image_times=None, window_t0=0.0):
+    def _call_full(self, messages, images, max_tokens, label, audio=None, stream=False,
+                   pcm=None, image_times=None, window_t0=0.0):
         if pcm is not None:
             return self.client.chat(messages, images=images, pcm=pcm, image_times=image_times, window_t0=window_t0,
-                                    stream=stream, max_tokens=max_tokens, label=label)["text"]
+                                    stream=stream, max_tokens=max_tokens, label=label)
         if audio is not None or stream:
-            return self.client.chat(messages, images=images, audio=audio, stream=stream, max_tokens=max_tokens, label=label)["text"]
-        return self.client.chat(messages, images=images, max_tokens=max_tokens, label=label)["text"]
+            return self.client.chat(messages, images=images, audio=audio, stream=stream, max_tokens=max_tokens, label=label)
+        return self.client.chat(messages, images=images, max_tokens=max_tokens, label=label)
+
+    def _call(self, messages, images, max_tokens, label, audio=None, stream=False,
+              pcm=None, image_times=None, window_t0=0.0):
+        return self._call_full(messages, images, max_tokens, label, audio=audio, stream=stream,
+                               pcm=pcm, image_times=image_times, window_t0=window_t0)["text"]
 
     def _images_for(self, kf):
         if not self.job_dir:
@@ -471,7 +477,7 @@ class Analyzer:
                 imgs.append(jb)
                 valid_pairs.append((orig_i, kf))
         if not valid_pairs:
-            return {}, ""
+            return {}, "", None
         kfs_ok = [kf for _, kf in valid_pairs]
         img_ts = [float(kf["t"]) for kf in kfs_ok]
         has_audio = bool(pcm if rt else mp3)
@@ -481,9 +487,13 @@ class Analyzer:
             {"role": "user", "content": prompts.omni_batch_user(kfs_ok, t0, t1, has_audio=has_audio)},
         ]
         obj = None
+        rt_asr = None
         try:
             if rt:
-                text = self._call(messages, imgs, 2200, label, pcm=pcm, image_times=img_ts, window_t0=t0)
+                resp = self._call_full(messages, imgs, 2200, label, pcm=pcm, image_times=img_ts, window_t0=t0)
+                text = resp["text"]
+                if resp.get("realtime_asr"):
+                    rt_asr = {"t0": round(t0, 2), "t1": round(t1, 2), **resp["realtime_asr"]}
             else:
                 text = self._call(messages, imgs, 2200, label, audio=mp3 or None, stream=True)
             obj = extract_json(text)
@@ -499,7 +509,10 @@ class Analyzer:
             ]
             try:
                 if rt:
-                    obj = extract_json(self._call(safe_msgs, imgs, 2200, label + "-safe", pcm=pcm, image_times=img_ts, window_t0=t0))
+                    resp = self._call_full(safe_msgs, imgs, 2200, label + "-safe", pcm=pcm, image_times=img_ts, window_t0=t0)
+                    obj = extract_json(resp["text"])
+                    if resp.get("realtime_asr"):
+                        rt_asr = {"t0": round(t0, 2), "t1": round(t1, 2), **resp["realtime_asr"]}
                 else:
                     obj = extract_json(self._call(safe_msgs, imgs, 2200, label + "-safe", audio=mp3 or None, stream=True))
             except CancelledError:
@@ -509,19 +522,19 @@ class Analyzer:
                     raise
                 for orig_i, _ in valid_pairs:
                     self.errors[orig_i] = str(exc)[:200]
-                return {}, ""
+                return {}, "", rt_asr
         except LLMError as exc:
             if _is_fatal_config_error(str(exc)):
                 hint = _model_hint(self.cfg["llm"].get("model", ""))
                 raise LLMError(f"{exc}{hint}") from exc
             for orig_i, _ in valid_pairs:
                 self.errors[orig_i] = str(exc)[:200]
-            return {}, ""
+            return {}, "", rt_asr
 
         if not isinstance(obj, dict):
             for orig_i, _ in valid_pairs:
                 self.errors[orig_i] = "Omni 窗口返回无法解析为 JSON"
-            return {}, ""
+            return {}, "", rt_asr
         scene = str(obj.get("scene") or "").strip()
         raw_items = obj.get("items") if isinstance(obj.get("items"), list) else []
         out = {}
@@ -542,6 +555,8 @@ class Analyzer:
             if best_j is not None:
                 parsed = parse_keyframe(raw_items[best_j], kf.get("context"))
                 if parsed is not None:
+                    if rt_asr and rt_asr.get("emotion"):
+                        parsed["audio_emotion"] = rt_asr["emotion"]
                     out[orig_i] = parsed
                     used.add(best_j)
         # Positional fallback if count matches or leftover items align.
@@ -551,12 +566,14 @@ class Analyzer:
                     continue
                 parsed = parse_keyframe(raw_items[pos], kf.get("context"))
                 if parsed is not None:
+                    if rt_asr and rt_asr.get("emotion"):
+                        parsed["audio_emotion"] = rt_asr["emotion"]
                     out[orig_i] = parsed
                     used.add(pos)
         for orig_i, _ in valid_pairs:
             if orig_i not in out:
                 self.errors[orig_i] = "Omni 窗口缺少该关键帧输出"
-        return out, scene
+        return out, scene, rt_asr
 
     def run_omni_keyframes(self, video_path, kfs, faces, progress=None):
         progress = progress or (lambda *a: None)
@@ -568,6 +585,7 @@ class Analyzer:
         duration = float(faces.get("duration") or 0.0)
         results = [None] * len(kfs)
         scenes = [None] * len(windows)
+        rt_asrs = [None] * len(windows)
         progress("llm", 0.04, f"音视频 Omni 分析：{len(kfs)} 帧分为 {len(windows)} 个原音频窗口…")
         concurrency = min(2, max(1, int(self.cfg["llm"].get("concurrency", 2))))
         done = 0
@@ -575,10 +593,11 @@ class Analyzer:
             for w_idx, batch in enumerate(windows):
                 self._check_stop()
                 self._cur_frac = 0.05 + 0.85 * (w_idx / total)
-                res_map, sc = self._one_omni_window(video_path, duration, w_idx, batch, progress)
+                res_map, sc, rt_asr = self._one_omni_window(video_path, duration, w_idx, batch, progress)
                 for orig_i, val in res_map.items():
                     results[orig_i] = val
                 scenes[w_idx] = sc
+                rt_asrs[w_idx] = rt_asr
                 done += 1
                 self._cur_frac = 0.05 + 0.85 * (done / total)
                 progress("llm", self._cur_frac, f"音视频标注 {done}/{total} 窗口")
@@ -593,10 +612,11 @@ class Analyzer:
                                 f.cancel()
                             raise CancelledError("已手动停止")
                         w_idx = futs[fut]
-                        res_map, sc = fut.result()
+                        res_map, sc, rt_asr = fut.result()
                         for orig_i, val in res_map.items():
                             results[orig_i] = val
                         scenes[w_idx] = sc
+                        rt_asrs[w_idx] = rt_asr
                         done += 1
                         self._cur_frac = 0.05 + 0.85 * (done / total)
                         progress("llm", self._cur_frac, f"音视频标注 {done}/{total} 窗口")
@@ -605,6 +625,7 @@ class Analyzer:
                         f.cancel()
                     raise
         self.omni_scenes = [s for s in scenes if s]
+        self.omni_asr = [r for r in rt_asrs if r]
         return results
 
     def run_omni_global(self, faces, kfs, results, asr, progress=None):
@@ -617,7 +638,10 @@ class Analyzer:
         overview = self._overview_image()
         messages = [
             {"role": "system", "content": prompts.GLOBAL_SYSTEM},
-            {"role": "user", "content": prompts.omni_global_user(faces, kfs, results, self.omni_scenes, has_overview=bool(overview))},
+            {"role": "user", "content": prompts.omni_global_user(
+                faces, kfs, results, self.omni_scenes,
+                has_overview=bool(overview), rt_asr=self.omni_asr,
+            )},
         ]
         obj = None
         try:

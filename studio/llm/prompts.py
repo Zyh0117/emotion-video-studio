@@ -178,7 +178,7 @@ def omni_batch_user(batch_kfs, t0, t1, has_audio=True):
     )
 
 
-def omni_global_user(faces, kfs, results, scenes, has_overview=False):
+def omni_global_user(faces, kfs, results, scenes, has_overview=False, rt_asr=None):
     content = content_len(faces)
     rows = []
     for kf, res in zip(kfs, results):
@@ -192,11 +192,24 @@ def omni_global_user(faces, kfs, results, scenes, has_overview=False):
             q = ""
         rows.append(f"[{t:.1f}s d={d}] {q}｜{c}")
     scene_txt = "；".join(dict.fromkeys(s.strip() for s in (scenes or []) if s and s.strip()))[:300]
+    rt_lines = []
+    for item in (rt_asr or []):
+        if not isinstance(item, dict):
+            continue
+        tr = str(item.get("transcript") or "").strip()
+        em = str(item.get("emotion") or "").strip()
+        if not tr and not em:
+            continue
+        span = f"[{float(item.get('t0', 0.0)):.1f}–{float(item.get('t1', 0.0)):.1f}s]"
+        emo_tag = f"（声学情绪：{em}）" if em else ""
+        rt_lines.append(f"{span}{emo_tag} {tr}")
+    rt_block = ("\n【Realtime 内置原音频听写与声学情绪】\n" + "\n".join(rt_lines)[:1500] + "\n") if rt_lines else ""
     base = (
         f"【视频信息】时长 {faces['duration']:.1f} 秒；共 {len(faces.get('shots') or [1])} 个镜头；"
         f"切镜时刻：{', '.join(f'{c:.2f}s' for c in faces['cuts']) or '无'}；"
         f"片尾从 {faces['outro_start']:.1f} 秒开始。\n"
         f"【各段真实场景观察】{scene_txt or '—'}\n"
+        f"{rt_block}"
         f"【逐关键帧已确认原话与解说】（直接来自原音频听写+画面，准确度高于传统 ASR）\n"
         + ("\n".join(rows) or "（无）")
         + "\n\n【输出 JSON 结构】\n"

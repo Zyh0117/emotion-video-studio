@@ -161,21 +161,27 @@ class Client:
         plain = rate = 0            # failed attempts so far: other reasons / HTTP 429
         while True:
             self._check_stop()
-            text, usage, model = None, None, None
+            text, usage, model, rt_asr = None, None, None, None
             t0 = time.time()
             try:
                 if realtime:
-                    text, usage, model = self._send_realtime(messages, images or [], pcm=pcm, image_times=image_times, window_t0=window_t0)
+                    text, usage, model, rt_asr = self._send_realtime(messages, images or [], pcm=pcm, image_times=image_times, window_t0=window_t0)
                 else:
                     text, usage, model = self._send(body, stream=use_stream)
                 record = {"label": label, "model": model or self.model, "seconds": round(time.time() - t0, 2), **(usage or {})}
+                if rt_asr and rt_asr.get("emotion"):
+                    record["rt_emotion"] = rt_asr["emotion"]
                 self.usage_log.append(record)
                 pt = record.get("prompt_tokens")
                 ct = record.get("completion_tokens")
                 tok_txt = f"，{pt}+{ct} tok" if pt is not None and ct is not None else ""
+                emo_txt = f" · 声学情绪：{rt_asr['emotion']}" if (rt_asr and rt_asr.get("emotion")) else ""
                 if label and label not in ("test",):
-                    self._emit_event(f"[{label}] 完成：{record['seconds']:.1f}s{tok_txt}")
-                return {"text": text, "usage": usage, "model": model, "seconds": record["seconds"]}
+                    self._emit_event(f"[{label}] 完成：{record['seconds']:.1f}s{tok_txt}{emo_txt}")
+                out = {"text": text, "usage": usage, "model": model, "seconds": record["seconds"]}
+                if rt_asr:
+                    out["realtime_asr"] = rt_asr
+                return out
             except CancelledError:
                 raise
             except _Retryable as exc:
@@ -369,10 +375,19 @@ class Client:
             ws.send(json.dumps({"type": "response.create"}))
 
             deltas, final_text, usage = [], "", {}
+            rt_texts, rt_lang, rt_emo = [], "", ""
             while True:
                 ev = recv_ev(deadline)
                 et = ev.get("type")
-                if et in ("response.text.delta", "response.output_text.delta"):
+                if et == "conversation.item.input_audio_transcription.completed":
+                    tr = str(ev.get("transcript") or "").strip()
+                    if tr:
+                        rt_texts.append(tr)
+                    if ev.get("language"):
+                        rt_lang = str(ev["language"]).strip()
+                    if ev.get("emotion"):
+                        rt_emo = str(ev["emotion"]).strip()
+                elif et in ("response.text.delta", "response.output_text.delta"):
                     if ev.get("delta"):
                         deltas.append(ev["delta"])
                 elif et in ("response.text.done", "response.output_text.done"):
@@ -403,7 +418,10 @@ class Client:
             text = final_text or "".join(deltas)
             if not text:
                 raise _Retryable("Realtime 响应为空")
-            return text, usage, self.model
+            rt_asr = None
+            if rt_texts or rt_emo:
+                rt_asr = {"transcript": " ".join(rt_texts), "language": rt_lang, "emotion": rt_emo}
+            return text, usage, self.model, rt_asr
         finally:
             if ws is not None:
                 try:

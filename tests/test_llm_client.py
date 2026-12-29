@@ -504,6 +504,58 @@ class AnalyzerRepairTests(unittest.TestCase):
             self.assertIn("语音合成/转写", str(ctx.exception))
             self.assertFalse((Path(d) / "emotion_data.json").exists())
 
+    def test_realtime_transcription_captured_and_passed_to_global(self):
+        from unittest import mock as um
+        from studio.llm import prompts
+
+        events = [
+            {"type": "session.created", "session": {"id": "s1"}},
+            {"type": "session.updated", "session": {"id": "s1"}},
+            {"type": "conversation.item.input_audio_transcription.completed", "transcript": "你说实话", "language": "zh", "emotion": "happy"},
+            {"type": "response.text.delta", "delta": '{"scene":"ok","items":[]}'},
+            {"type": "response.done", "response": {"status": "completed", "usage": {"input_tokens": 120, "output_tokens": 15}}},
+        ]
+
+        class FakeWS:
+            def __init__(self):
+                self._i = 0
+                self.sent = []
+
+            def settimeout(self, _t):
+                pass
+
+            def send(self, s):
+                self.sent.append(json.loads(s))
+
+            def recv(self):
+                ev = events[self._i]
+                self._i += 1
+                return json.dumps(ev)
+
+            def close(self):
+                pass
+
+        fake_mod = type("WSMod", (), {"create_connection": staticmethod(lambda *a, **k: FakeWS()), "WebSocketTimeoutException": TimeoutError})
+        cfg = synthetic_cfg()
+        cfg["llm"]["base_url"] = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+        cfg["llm"]["model"] = "qwen3.8-omni-flash-realtime"
+        cfg["llm"]["api_key"] = "test-key"
+        c = Client(cfg)
+        with um.patch.dict(sys.modules, {"websocket": fake_mod}):
+            resp = c.chat([{"role": "user", "content": "hi"}], pcm=b"\x00\x00" * 8000, label="omni00")
+        self.assertEqual(resp["text"], '{"scene":"ok","items":[]}')
+        self.assertEqual(resp["realtime_asr"], {"transcript": "你说实话", "language": "zh", "emotion": "happy"})
+        self.assertEqual(c.usage_log[-1]["rt_emotion"], "happy")
+        self.assertEqual(c.usage_log[-1]["prompt_tokens"], 120)
+
+        faces, _ = synthetic_job()
+        gu = prompts.omni_global_user(
+            faces, [], [], ["连麦调侃"],
+            rt_asr=[{"t0": 0.0, "t1": 8.4, **resp["realtime_asr"]}],
+        )
+        self.assertIn("你说实话", gu)
+        self.assertIn("声学情绪：happy", gu)
+
 
 if __name__ == "__main__":
     unittest.main()

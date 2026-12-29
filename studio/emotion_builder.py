@@ -64,6 +64,7 @@ def build(kfs, results, global_info, faces, cfg, meta=None):
             "active": True,
             "freeze": any(a <= t < b for a, b in freeze_runs),
             "outro": False,
+            **({"audio_emotion": r["audio_emotion"]} if r.get("audio_emotion") else {}),
             **({"low_confidence": True} if r.get("low_confidence") else {}),
         })
 

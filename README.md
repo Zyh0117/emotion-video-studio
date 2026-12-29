@@ -16,7 +16,7 @@
 
 ## 核心亮点
 
-- **原生音视频 Omni 滑窗模式（推荐）**：接入 `qwen3.8-omni-flash` 等 Omni 模型时，自动将关键帧按 ≤20s / ≤6 帧打包为滑动窗口，通过纯 PyAV 截取真实 MP3 原音频切片 + 高清时间戳帧一并发送（流式接收、关闭思考加速）。模型能亲耳听出笑声、叹气、反讽与真实原话，彻底摆脱纯图文猜语气和 ASR 错字干扰；完成后再基于真实听写与总览图水印生成全局标题与章节。
+- **原生音视频 Omni 滑窗模式（推荐，HTTP + Realtime WebSocket 双通道）**：接入 `qwen3.8-omni-flash`（HTTP 流式 MP3 切片）或 `qwen3.8-omni-flash-realtime`（百炼 WebSocket PCM16 实时通道，自动利用内置 `input_audio_transcription.completed` 听写与声学情绪辅助全局总结）时，自动将关键帧按 ≤20s / ≤6 帧打包为滑动窗口，发送真实原音频 + 带时间戳高清帧。模型能亲耳听出笑声、叹气、反讽与真实原话，彻底摆脱纯图文猜语气和 ASR 错字干扰；完成后再基于真实听写与总览图水印生成全局标题与章节。
 - **拐点触发 + 密度档位切换**：内置 `balanced`（均衡，4 分钟约 55–60 帧）与 `dense`（密集，4 分钟约 90–100 帧）一键档位，结合音量/运动/FER+ 8 类概率一阶差分与最大间隔补洞算法，精准捕捉情绪突变。
 - **多模式兼容**：除 Omni 外，同样支持 `glm-4.6v`、`qwen3-vl-plus`、`gpt-4.1-mini`、`gemini-3.8-flash` 等 OpenAI / Anthropic 兼容视觉接口，以及纯文本模型回退模式（自动探测图片能力，补全 FER+、音高斜率、语言线索与相对排名）。
 - **本地全链路稳健性**：Windows 中文路径安全读写（`imencode`/`imdecode`）、帧定位零漂移顺序抽帧（兼容抖音 VFR/B 帧 MP4）、线程安全 `onnxruntime` FER+ 推理、Whisper 简体语种自动探测与幻觉过滤、`HTTP 429` 退避串行化与 `1301` 内容过滤脱敏重试、实时进度条 + 日志 + 停止/一键清空任务。
@@ -61,7 +61,8 @@ python -m unittest discover -s tests                # 运行单元测试
 
 | 优先级 | 推荐模型 | 服务商 | 原音频 | 推荐原因与实测表现 |
 |---|---|---|---|---|
-| **首选** | **`qwen3.8-omni-flash`** | 阿里云百炼 | **支持（自动启用）** | **综合最准、最快、最省钱**。原音频+高清帧滑窗批处理，直接听清笑声/反讽/原话，绕开 Whisper 错字；4 分钟视频实测仅 `12` 次调用、`~56K+7K` Token、`0` 错误、`0` 敏感词拦截，比 `glm-4.6v` 省 **3.5×–5.7×** Token。小瑕疵：个别爆发词形容略偏戏剧化（可用「微调当前节点」修正）。 |
+| **首选** | **`qwen3.8-omni-flash`** | 阿里云百炼 | **支持（HTTP MP3）** | **综合最准、最快、最省钱**。原音频+高清帧滑窗批处理，直接听清笑声/反讽/原话，绕开 Whisper 错字；4 分钟视频实测仅 `12` 次调用、`~56K+7K` Token、`0` 错误、`0` 敏感词拦截，比 `glm-4.6v` 省 **3.5×–5.7×** Token。小瑕疵：个别爆发词形容略偏戏剧化（可用「微调当前节点」修正）。 |
+| **实时优选** | **`qwen3.8-omni-flash-realtime`** | 阿里云百炼 | **支持（WS PCM16）** | **原生 Realtime WebSocket 通道已内置**（复用 `websocket-client`，自动转换 `wss://.../api-ws/v1/realtime`，兼容大小写 `Realtime`）。以 `modalities: ["text"]` 手动回合流式输入 16kHz PCM16 + 自动压缩 JPEG 帧，并提取内置 `input_audio_transcription.completed`（原话听写 + 声学情绪）辅助全局总结与日志展示。108s 连麦视频实测 `41/41` 全命中、`8` 次调用、`35.4K+4.5K` Token、`0` 报错。 |
 | **备选** | `qwen3.5-omni-plus` | 阿里云百炼 | 支持（自动启用） | 语气理解细腻、同样原生听音，但实测在多帧 JSON 批处理下偶发漏听段落末尾台词，因此综合优先推荐 `qwen3.8-omni-flash`。 |
 | **国际备选** | `gemini-3.8-flash` | Google Gemini | 取决于端点兼容 | OpenAI 兼容端点可用；默认仅对 `*omni*` 模型自动开启原音频滑窗，如需强制尝试原音频可将 `llm.audio_mode` 设为 `on`（取决于兼容端点是否支持 `input_audio`）。 |
 | **次选（无音频）** | `glm-4.6v` / `qwen3-vl-plus` / `gpt-4.1-mini` | 智谱 / 百炼 / OpenAI | 不支持 | 纯图文模型，**听不到笑声和语气**。实测同一条 4 分钟视频上：`glm-4.6v` 易把看比赛误判成亲自操作、脑补细节、重叠时刻自洽率仅 `40.4%`，且易对游戏词（如「连杀/卧槽」）触发 `1301` 过滤（本项目已内置脱敏重试）；`qwen3-vl-plus` 在无音频测试中也出现明显画面/声音幻觉。仅建议已有对应额度时备用。 |
@@ -78,13 +79,13 @@ python -m unittest discover -s tests                # 运行单元测试
 | 场景识别 | 误判为「CSGO 亲自操作」 | 泛化描述 | **准确识别「《无畏契约》二路解说」与主播名** |
 | 错误 / `1301` 触发 | `0`（2 次脱敏救回） | `0`（1 次脱敏救回） | **`0`（零拦截）** |
 
-> 注：以上数据来自本机单条视频实测，仅作选型参考；不同视频题材与各平台后续模型迭代会导致具体耗时和计费略有差异。
+> 注：以上表格为同一条 233s 竖屏解说视频的横向对比。另有一条 108s 连麦视频在 **`qwen3.8-omni-flash-realtime`**（WebSocket PCM16 通道）上的单次实测：**`8` 次调用（7 窗口 + 1 总结）、`35.4K + 4.5K` Token、累计请求耗时 `103.9s`、`41/41` 帧全命中、`0` 错误 / `0` 推断回退、覆盖 `8` 类主导情绪**（因视频时长不同，未混入上表直接横比）。不同视频题材与各平台后续模型迭代会导致具体耗时和计费略有差异。
 
 ### 各服务商接口参数对照
 
 | 服务商预设 | `base_url` | `protocol` | 推荐 `model` | 建议模式 |
 |---|---|---|---|---|
-| **阿里云百炼（Omni 推荐）** | `https://dashscope.aliyuncs.com/compatible-mode/v1` | `openai` | `qwen3.8-omni-flash` | `audio_mode: auto` |
+| **阿里云百炼（Omni 推荐）** | `https://dashscope.aliyuncs.com/compatible-mode/v1` | `openai` | `qwen3.8-omni-flash` 或 `qwen3.8-omni-flash-realtime` | `audio_mode: auto`（`-realtime` 自动走 WS 通道） |
 | **智谱 BigModel** | `https://open.bigmodel.cn/api/paas/v4` | `openai` | `glm-4.6v` | `images: auto`, `audio_mode: auto`（自动走图文） |
 | **Google Gemini** | `https://generativelanguage.googleapis.com/v1beta/openai` | `openai` | `gemini-3.8-flash` | `images: auto`（视兼容端点支持情况） |
 | **OpenAI** | `https://api.openai.com/v1` | `openai` | `gpt-4.1-mini` | `images: auto` |
@@ -126,6 +127,7 @@ python -m unittest discover -s tests                # 运行单元测试
 - **`HTTP 401` / Key 无效**：确认 Key 与 `base_url` 所属平台一致（如百炼 `sk-ws-...` / `sk-...` 需配 DashScope 端点，智谱需配 BigModel 端点）。
 - **`HTTP 400 code 1301`（内容过滤）**：智谱等平台对游戏/吐槽词（如「连杀/卧槽」）较敏感，工具会自动脱敏重试；仍频繁触发建议切换百炼 `qwen3.8-omni-flash`。
 - **`HTTP 429`（限流 / 余额不足）**：检查账号余额或资源包；免费/flash 模型可将 `llm.concurrency` 设为 `1`。
+- **`HTTP 404 Model not exist` / `0` 帧命中**：项目已针对 `404` / `401` / `403` 与 `0` 帧命中启用快速失败，直接停在「请确认」页提示原因，不再静默生成默认模板网页。百炼的 `*realtime*` 模型会自动走 `wss://.../api-ws/v1/realtime`（含大小写规范化）；其他厂商私有 Realtime 协议需额外适配。
 - **`Invalid video/audio` 或流式报错**：`qwen*-omni*` 自动走 `stream=true` + `enable_thinking=false`；如用自定义中转站不支持 `input_audio`，将「音视频模式」改为 `off` 即可退回经典逐帧模式。
 - **纯文本模型兼容**：即使填入不支持图片的纯文本模型，只要 `llm.images` 保持 `auto`，系统也会在运行前用色块探针自动降级为纯文本模式（使用本地 FER+ 表情、音高/能量韵律、语言线索与相对排名）。
 
@@ -155,18 +157,18 @@ studio/
   cli.py               # 命令行入口（run / analyze / render / verify / eval / webui）
   pipeline.py          # 端到端编排（Stage A 本地分析 + Stage B Omni/VL 标注 + 渲染）
   config.py            # 配置合并、环境变量覆盖、预设与密度档位
-  probe.py             # 帧精确顺序抽帧、Unicode 图像读写、PyAV 音频解码与 MP3 切片
+  probe.py             # 帧精确顺序抽帧、Unicode 图像读写、PyAV MP3/PCM16 音频切片
   tracking.py          # YuNet 多脸追踪、切镜/定格/片尾检测、SFace 聚类与主角平滑轨迹
   asr.py               # faster-whisper（简体自动探测、防塌陷、幻觉过滤）与 API 转写
   features.py          # onnxruntime FER+ 推理、语音基线音高韵律、语言线索与排名
   keyframes.py         # 拐点触发 + 预算采样 + 超长间隔补洞 + 总览胶片条
-  dimensions.py        # 16 维情绪与 6 大类映射、归一化与 VA 推算
+  dimensions.py        # 22 维情绪与 6 大类映射、归一化与 VA 推算
   emotion_builder.py   # 组装观察台数据并执行镜头隔离平滑
   render.py            # 模板注入渲染自包含 HTML
   verify_ui.py         # 无头 Chrome CDP 截图与校验
   eval.py              # 与参考基准 emotion_data.json 评估对比
   llm/
-    client.py          # 纯标准库 OpenAI/Anthropic 客户端（含流式 Omni、429 退避、1301 识别）
+    client.py          # OpenAI/Anthropic 客户端 + DashScope Realtime WS（流式 Omni、429 退避、1301 识别）
     prompts.py         # 全局理解、逐帧、Omni 原音频滑窗及审校提示词
     analyze.py         # Pass A/B/C 与 Omni 滑窗调度
     parse.py           # JSON 提取、权重校验与镜头隔离平滑
