@@ -309,6 +309,7 @@
     <div id="resultPanel" class="card hidden">
       <h3>③ 完成</h3>
       <div class="row"><span id="resultPath" class="hint"></span><span id="usage" class="hint"></span><button id="btnOpen" class="btn primary" type="button">在浏览器中打开观察台</button></div>
+      <div id="resultWarn" class="tip-warn hidden"></div>
       <iframe id="preview" class="preview" title="观察台预览"></iframe>
     </div>
   </section>
@@ -397,9 +398,15 @@
 
     const curModel = ($("model").value || "").toLowerCase();
     const mw = $("modelWarn");
-    if (curModel.includes("flash") && !curModel.includes("omni")) {
+    if (curModel.includes("realtime")) {
       mw.classList.remove("hidden");
-      mw.textContent = `提示：当前模型为轻量版「${$("model").value}」，微表情与中文解说偏弱且容易触发 429 限流；建议在右上角「设置」中切换到 glm-4.6v、qwen3-vl-plus 或 gemini-3.8-flash。`;
+      mw.textContent = `⚠ 模型「${$("model").value}」是实时语音 WebSocket 模型（-realtime），不支持 HTTP chat/completions，调用会返回 404！请在右上角「设置」中改用不带 -realtime 的 qwen3.8-omni-flash。`;
+    } else if (curModel.includes("-tts") || curModel.includes("-asr")) {
+      mw.classList.remove("hidden");
+      mw.textContent = `⚠ 模型「${$("model").value}」是语音合成/转写专用模型，不支持视频情绪标注，请在右上角「设置」中改用 qwen3.8-omni-flash。`;
+    } else if (curModel.includes("flash") && !curModel.includes("omni")) {
+      mw.classList.remove("hidden");
+      mw.textContent = `提示：当前模型为轻量版「${$("model").value}」，微表情与中文解说偏弱且容易触发 429 限流；建议在右上角「设置」中切换到 qwen3.8-omni-flash、glm-4.6v 或 qwen3-vl-plus。`;
     } else {
       mw.classList.add("hidden");
     }
@@ -871,6 +878,18 @@
     if (!j.result) return;
     $("resultPath").textContent = j.result.dir;
     $("usage").textContent = j.usage ? `调用 ${j.usage.calls} 次 · 输入 ${j.usage.prompt_tokens} tokens · 输出 ${j.usage.completion_tokens} tokens · ${j.usage.seconds}s` : "";
+    const rw = $("resultWarn");
+    if (j.usage && j.usage.calls === 0) {
+      rw.classList.remove("hidden");
+      rw.textContent = j.meta_errors
+        ? `⚠ 本次大模型调用命中 0 次（已回退到本地默认模板）：${j.meta_errors}。请检查设置中的模型名与 API Key 后重新点击「开始生成」。`
+        : "⚠ 本次未记录到大模型调用（0 次）：若是模拟试跑可忽略；若想使用真实模型，请检查模型名与 API Key 后重新生成。";
+    } else if (j.meta_errors) {
+      rw.classList.remove("hidden");
+      rw.textContent = `提示：部分关键帧调用失败（${j.meta_errors}），失败帧已用本地推断兜底。`;
+    } else {
+      rw.classList.add("hidden");
+    }
     const f = $("preview"); if (f.dataset.src !== j.result.html) { f.dataset.src = j.result.html; f.src = j.result.html; }
   }
   $("btnOpen").addEventListener("click", () => api(`/api/jobs/${encodeURIComponent(job.id)}/open`, post({})).catch(e => toast(e.message, true)));

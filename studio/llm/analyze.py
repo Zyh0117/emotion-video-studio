@@ -61,6 +61,23 @@ def _sanitize_kf(kf, strip_all=False):
     return {**kf, "context": c}
 
 
+def _is_fatal_config_error(msg):
+    low = (msg or "").lower()
+    return any(tok in low for tok in (
+        "未配置", "model_not_found", "model not exist", "http 404",
+        "http 401", "http 403", "invalid_api_key", "authentication",
+    ))
+
+
+def _model_hint(model):
+    low = (model or "").lower()
+    if "realtime" in low:
+        return "（带 -realtime 的模型是 WebSocket 实时语音接口，不支持 HTTP chat/completions，请改用 qwen3.8-omni-flash）"
+    if "-tts" in low or "-asr" in low:
+        return "（这是语音合成/转写专用模型，不支持对话标注，请改用 qwen3.8-omni-flash）"
+    return ""
+
+
 def _sanitize_global(global_info, strip_all=False):
     if strip_all:
         return {**global_info, "summary": "（背景文字已略）"}
@@ -480,8 +497,9 @@ class Analyzer:
                     self.errors[orig_i] = str(exc)[:200]
                 return {}, ""
         except LLMError as exc:
-            if "未配置" in str(exc):
-                raise
+            if _is_fatal_config_error(str(exc)):
+                hint = _model_hint(self.cfg["llm"].get("model", ""))
+                raise LLMError(f"{exc}{hint}") from exc
             for orig_i, _ in valid_pairs:
                 self.errors[orig_i] = str(exc)[:200]
             return {}, ""
@@ -554,19 +572,24 @@ class Analyzer:
             with ThreadPoolExecutor(max_workers=concurrency) as pool:
                 futs = {pool.submit(self._one_omni_window, video_path, duration, w_idx, batch, progress): w_idx
                         for w_idx, batch in enumerate(windows)}
-                for fut in as_completed(futs):
-                    if self.should_stop and self.should_stop():
-                        for f in futs:
-                            f.cancel()
-                        raise CancelledError("已手动停止")
-                    w_idx = futs[fut]
-                    res_map, sc = fut.result()
-                    for orig_i, val in res_map.items():
-                        results[orig_i] = val
-                    scenes[w_idx] = sc
-                    done += 1
-                    self._cur_frac = 0.05 + 0.85 * (done / total)
-                    progress("llm", self._cur_frac, f"音视频标注 {done}/{total} 窗口")
+                try:
+                    for fut in as_completed(futs):
+                        if self.should_stop and self.should_stop():
+                            for f in futs:
+                                f.cancel()
+                            raise CancelledError("已手动停止")
+                        w_idx = futs[fut]
+                        res_map, sc = fut.result()
+                        for orig_i, val in res_map.items():
+                            results[orig_i] = val
+                        scenes[w_idx] = sc
+                        done += 1
+                        self._cur_frac = 0.05 + 0.85 * (done / total)
+                        progress("llm", self._cur_frac, f"音视频标注 {done}/{total} 窗口")
+                except Exception:
+                    for f in futs:
+                        f.cancel()
+                    raise
         self.omni_scenes = [s for s in scenes if s]
         return results
 

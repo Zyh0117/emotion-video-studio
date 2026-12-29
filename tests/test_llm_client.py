@@ -1,6 +1,7 @@
 """LLM client against a local mock HTTP server: both protocols, retries, repair path, error bodies."""
 import json
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -9,7 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from helpers import synthetic_cfg  # noqa: E402
+from helpers import synthetic_cfg, synthetic_job  # noqa: E402
 from studio.llm import analyze  # noqa: E402
 from studio.llm.client import Client, LLMError  # noqa: E402
 
@@ -428,6 +429,68 @@ class AnalyzerRepairTests(unittest.TestCase):
         wins = a._group_omni_windows(kfs, max_span=20.0, max_count=6)
         self.assertEqual(len(wins), 2)
         self.assertEqual([len(w) for w in wins], [6, 4])
+
+    def test_omni_fatal_404_realtime_raises_with_hint(self):
+        cfg = synthetic_cfg()
+        cfg["llm"]["model"] = "qwen3.8-omni-flash-Realtime"
+        cfg["llm"]["audio_mode"] = "auto"
+
+        class Fail404:
+            usage_log = []
+
+            def chat(self, *args, **kwargs):
+                raise LLMError('HTTP 404: {"error":{"message":"Model not exist.","code":"model_not_found"}}')
+
+        with tempfile.TemporaryDirectory() as d:
+            import cv2, numpy as np
+            jd = Path(d)
+            ok, buf = cv2.imencode(".jpg", np.zeros((32, 32, 3), dtype=np.uint8))
+            self.assertTrue(ok)
+            (jd / "f0.jpg").write_bytes(buf.tobytes())
+            a = analyze.Analyzer(cfg, client=Fail404(), job_dir=jd)
+            kfs = [{"idx": 0, "t": 1.0, "frames": [{"path": "f0.jpg"}], "context": {}}]
+            with self.assertRaises(LLMError) as ctx:
+                a._one_omni_window(str(jd / "missing.mp4"), 10.0, 0, [(0, kfs[0])])
+            self.assertIn("qwen3.8-omni-flash", str(ctx.exception))
+            self.assertIn("realtime", str(ctx.exception).lower())
+
+    def test_stage_b_zero_hits_raises_llm_error(self):
+        from unittest import mock as um
+        from studio import pipeline
+
+        cfg = synthetic_cfg()
+        cfg["llm"]["model"] = "qwen3.8-omni-flash-Realtime"
+        faces, asr = synthetic_job()
+        track = {"duration": 10.0, "outro_start": 10.0, "samples": [[0.0, [0.1, 0.1, 0.2, 0.2], 0.0]]}
+        kfs = [{"idx": 0, "t": 1.0, "why": "start", "frames": [], "context": {}}]
+
+        class FakeZeroAnalyzer:
+            def __init__(self, *args, **kwargs):
+                self.errors = {0: 'HTTP 404: Model not exist.'}
+                self.vision_label = "omni_audio_video"
+                self.client = type("C", (), {"usage_log": []})()
+
+            def is_omni(self):
+                return True
+
+            def run_omni_keyframes(self, *args, **kwargs):
+                return [None]
+
+            def run_omni_global(self, *args, **kwargs):
+                return {"title": "t", "chapters": [], "stage_labels": {}}
+
+            def error_summary(self):
+                return "1 个失败：Model not exist."
+
+        with tempfile.TemporaryDirectory() as d:
+            job = type("J", (), {"dir": Path(d), "video": Path(d) / "v.mp4",
+                                 "save": lambda self, name, data: (self.dir / name).write_text(json.dumps(data), encoding="utf-8")})()
+            with um.patch.object(pipeline, "Analyzer", FakeZeroAnalyzer):
+                with self.assertRaises(LLMError) as ctx:
+                    pipeline.stage_b(job, faces, track, asr, kfs, cfg, mock=False)
+            self.assertIn("0/1", str(ctx.exception))
+            self.assertIn("qwen3.8-omni-flash", str(ctx.exception))
+            self.assertFalse((Path(d) / "emotion_data.json").exists())
 
 
 if __name__ == "__main__":

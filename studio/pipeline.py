@@ -18,8 +18,8 @@ import webbrowser
 from pathlib import Path
 
 from studio import asr, config, emotion_builder, features, keyframes, probe, tracking
-from studio.llm.analyze import Analyzer, MockAnalyzer
-from studio.llm.client import CancelledError
+from studio.llm.analyze import Analyzer, MockAnalyzer, _model_hint
+from studio.llm.client import CancelledError, LLMError
 
 _SAFE = re.compile(r"[^\w\-一-龥]+", re.U)
 
@@ -220,6 +220,11 @@ def stage_b(job, faces, track, transcript, kfs, cfg, progress=_noop, mock=False,
     usage = getattr(analyzer.client, "usage_log", None)
     if usage is not None:
         job.save("usage.json", usage)
+    ok_count = sum(1 for r in results if r and r.get("scores"))
+    if not mock and kfs and ok_count == 0:
+        model = cfg["llm"].get("model", "")
+        detail = analyzer.error_summary() or "大模型未返回有效情绪标注"
+        raise LLMError(f"大模型调用命中 0/{len(kfs)} 帧（模型：{model}）：{detail}{_model_hint(model)}")
     emotion = emotion_builder.build(kfs, results, global_info, faces, cfg,
                                     meta={"model": cfg["llm"].get("model", ""), "vision": analyzer.vision_label,
                                           "errors": analyzer.error_summary(), "calibrated": calibrated})

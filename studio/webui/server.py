@@ -187,8 +187,18 @@ class _JobRun:
         f = self.faces or {}
         a = self.asr or {}
         persons = self.persons()
+        meta_errors, meta_low = "", 0
+        ed_p = self.job.path("emotion_data.json")
+        if ed_p.is_file():
+            try:
+                emeta = (json.loads(ed_p.read_text(encoding="utf-8")) or {}).get("meta") or {}
+                meta_errors = str(emeta.get("errors") or "")
+                meta_low = int(emeta.get("low_confidence") or 0)
+            except Exception:  # noqa: BLE001
+                pass
         return {
             **self.summary(),
+            "meta_errors": meta_errors, "meta_low_confidence": meta_low,
             "logs": list(self.logs),
             "video": {"name": self.job.video.name, "width": f.get("width"), "height": f.get("height"),
                       "duration": f.get("duration"), "url": f"/video/{self.job.id}"},
