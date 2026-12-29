@@ -53,6 +53,49 @@ def _calc_overall(progress, status):
     return int(round(min(100.0, total * 100.0)))
 
 
+def _dir_size(path):
+    try:
+        p = Path(path)
+        if not p.is_dir():
+            return 0
+        return sum(f.stat().st_size for f in p.rglob("*") if f.is_file())
+    except OSError:
+        return 0
+
+
+def _read_job_display_meta(job_dir):
+    ed_p = Path(job_dir) / "emotion_data.json"
+    title, model = "", ""
+    if ed_p.is_file():
+        try:
+            ed = json.loads(ed_p.read_text(encoding="utf-8"))
+            title = str(ed.get("title") or "")[:60]
+            model = str((ed.get("meta") or {}).get("model") or "")[:40]
+        except Exception:  # noqa: BLE001
+            pass
+    try:
+        updated = ed_p.stat().st_mtime if ed_p.is_file() else Path(job_dir).stat().st_mtime
+    except OSError:
+        updated = time.time()
+    return title, model, updated
+
+
+def _safe_rmtree(root, target_name):
+    if not SAFE_ID.match(target_name):
+        return 0
+    base = Path(root).resolve()
+    target = (base / target_name).resolve()
+    if not target.exists() or target == base:
+        return 0
+    try:
+        target.relative_to(base)
+    except ValueError:
+        return 0
+    freed = _dir_size(target)
+    shutil.rmtree(target, ignore_errors=True)
+    return freed
+
+
 class _JobRun:
     def __init__(self, job, cfg):
         self.job = job
@@ -124,10 +167,20 @@ class _JobRun:
         return (self.faces or {}).get("persons") or []
 
     def summary(self):
+        jdir = self.job.dir
+        odir = self.job.output_dir
+        title, model, updated_at = _read_job_display_meta(jdir)
+        jobs_bytes = _dir_size(jdir)
+        output_bytes = _dir_size(odir)
         return {
             "id": self.job.id, "status": self.status, "error": self.error, "progress": dict(self.progress),
             "overall": self.overall, "started_at": self.started_at,
-            "created": self.created, "video_name": self.job.video.name,
+            "created": self.created, "updated_at": round(updated_at, 1),
+            "video_name": self.job.video.name,
+            "title": title, "model": model,
+            "jobs_bytes": jobs_bytes, "output_bytes": output_bytes,
+            "size_bytes": jobs_bytes + output_bytes,
+            "has_output": (odir / "index.html").is_file(),
         }
 
     def full(self):
@@ -455,7 +508,7 @@ class Handler(BaseHTTPRequestHandler):
             cfg = self.server.cfg
             # Jobs from earlier runs live on disk; surface them so the history survives a restart.
             if config.JOBS_DIR.is_dir():
-                for d in sorted(config.JOBS_DIR.iterdir(), key=lambda p: p.stat().st_mtime if p.exists() else 0, reverse=True)[:30]:
+                for d in sorted(config.JOBS_DIR.iterdir(), key=lambda p: p.stat().st_mtime if p.exists() else 0, reverse=True)[:200]:
                     if d.is_dir() and (d / "faces.json").exists() and d.name not in _jobs:
                         self._job(d.name)
             models = {
@@ -465,9 +518,18 @@ class Handler(BaseHTTPRequestHandler):
                 "whisper": {m: (config.MODELS_DIR / "whisper" / f"models--Systran--faster-whisper-{m}").exists() for m in ("small", "medium", "large-v3")},
             }
             with _lock:
-                jobs = [r.summary() for r in sorted(_jobs.values(), key=lambda r: -r.created)]
+                jobs = [r.summary() for r in _jobs.values()]
+            jobs.sort(key=lambda x: -(x.get("updated_at") or x.get("created") or 0))
+            paths = {
+                "jobs": str(config.JOBS_DIR.resolve()),
+                "output": str(config.OUTPUT_DIR.resolve()),
+                "input": str(config.INPUT_DIR.resolve()),
+                "jobs_bytes": _dir_size(config.JOBS_DIR),
+                "output_bytes": _dir_size(config.OUTPUT_DIR),
+                "input_bytes": _dir_size(config.INPUT_DIR),
+            }
             return self._json({"config": config.redact(cfg), "presets": config.PRESETS, "density_presets": config.DENSITY_PRESETS,
-                               "has_key": config.has_key(cfg), "models": models, "jobs": jobs, "chrome": True})
+                               "has_key": config.has_key(cfg), "models": models, "jobs": jobs, "paths": paths, "chrome": True})
         if parts == ["events"]:
             return self._sse()
         if len(parts) == 2 and parts[0] == "jobs":
@@ -505,6 +567,51 @@ class Handler(BaseHTTPRequestHandler):
                 config.save_local({"llm.api_key": cfg["llm"]["api_key"]})
             self.server.cfg = cfg
             return self._json({"ok": True, "config": config.redact(cfg), "has_key": config.has_key(cfg)})
+        if parts == ["history", "open_dir"]:
+            target = str(self._body_json().get("target") or "jobs")
+            mapping = {"jobs": config.JOBS_DIR, "output": config.OUTPUT_DIR, "input": config.INPUT_DIR}
+            folder = mapping.get(target)
+            if not folder:
+                return self._json({"ok": False, "error": "未知目录"}, HTTPStatus.BAD_REQUEST)
+            folder.mkdir(parents=True, exist_ok=True)
+            pipeline.open_path(folder)
+            return self._json({"ok": True, "path": str(folder.resolve())})
+        if parts == ["history", "cleanup"]:
+            body = self._body_json()
+            mode = str(body.get("mode") or "unfinished")
+            include_output = bool(body.get("include_output"))
+            req_ids = set(body.get("ids") or [])
+            # Ensure on-disk history is loaded first.
+            if config.JOBS_DIR.is_dir():
+                for d in config.JOBS_DIR.iterdir():
+                    if d.is_dir() and (d / "faces.json").exists() and d.name not in _jobs:
+                        self._job(d.name)
+            deleted, freed = [], 0
+            with _lock:
+                candidates = list(_jobs.items())
+            for jid, run in candidates:
+                if run.status in ("analyzing", "planning", "generating"):
+                    continue
+                hit = False
+                if mode == "ids":
+                    hit = jid in req_ids
+                elif mode == "all":
+                    hit = True
+                elif mode == "unfinished":
+                    hit = run.status != "done"
+                if not hit:
+                    continue
+                run.cancel_event.set()
+                run._plan_seq += 1
+                run._gen_seq += 1
+                with _lock:
+                    _jobs.pop(jid, None)
+                freed += _safe_rmtree(config.JOBS_DIR, jid)
+                if include_output:
+                    freed += _safe_rmtree(config.OUTPUT_DIR, jid)
+                deleted.append(jid)
+                _emit("cleared", {"job": jid})
+            return self._json({"ok": True, "deleted": deleted, "freed_bytes": freed})
         if parts == ["test"]:
             try:
                 return self._json({"ok": True, **Client(self.server.cfg).test()})
@@ -580,12 +687,25 @@ class Handler(BaseHTTPRequestHandler):
                 jid = run.job.id
                 with _lock:
                     _jobs.pop(jid, None)
-                # Remove job cache directory so re-uploading starts completely fresh.
-                jdir = (config.JOBS_DIR / jid).resolve()
-                if jdir.exists() and str(jdir).startswith(str(config.JOBS_DIR.resolve())):
-                    shutil.rmtree(jdir, ignore_errors=True)
+                freed = _safe_rmtree(config.JOBS_DIR, jid)
                 _emit("cleared", {"job": jid})
-                return self._json({"ok": True, "cleared": jid})
+                return self._json({"ok": True, "cleared": jid, "freed_bytes": freed})
+            if action == "delete":
+                if run.status in ("analyzing", "planning", "generating"):
+                    return self._json({"ok": False, "error": "任务正在运行中，请先停止再删除"}, HTTPStatus.CONFLICT)
+                body = self._body_json()
+                include_output = bool(body.get("include_output"))
+                run.cancel_event.set()
+                run._plan_seq += 1
+                run._gen_seq += 1
+                jid = run.job.id
+                with _lock:
+                    _jobs.pop(jid, None)
+                freed = _safe_rmtree(config.JOBS_DIR, jid)
+                if include_output:
+                    freed += _safe_rmtree(config.OUTPUT_DIR, jid)
+                _emit("cleared", {"job": jid})
+                return self._json({"ok": True, "deleted": jid, "freed_bytes": freed})
             if action == "replan":
                 if run.status in ("generating", "planning", "analyzing"):
                     return self._json({"ok": False, "error": "当前正在处理中"})

@@ -115,10 +115,26 @@
   @media (max-width: 900px) { .confirm-grid { grid-template-columns: 1fr; } }
   .filmstrip { width: 100%; border-radius: 10px; border: 1px solid var(--border); background: #0e1118; }
   .preview { width: 100%; aspect-ratio: 1440 / 1020; border: 1px solid var(--border); border-radius: 12px; background: #000; }
-  .history { display: flex; flex-direction: column; gap: 6px; }
-  .hitem { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface-2); cursor: pointer; flex-wrap: wrap; }
+  .history { display: flex; flex-direction: column; gap: 6px; max-height: 420px; overflow-y: auto; padding-right: 4px; scrollbar-width: thin; scrollbar-color: #2e3748 transparent; }
+  .history::-webkit-scrollbar { width: 6px; }
+  .history::-webkit-scrollbar-track { background: transparent; }
+  .history::-webkit-scrollbar-thumb { background: #2e3748; border-radius: 3px; }
+  .history::-webkit-scrollbar-thumb:hover { background: #3f4b63; }
+  .hist-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+  .hist-paths { font-size: 11.5px; color: var(--muted); display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  .hist-paths code { color: var(--ink-2); background: var(--surface-2); padding: 1px 5px; border-radius: 4px; font-size: 11px; }
+  .hist-bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .hist-bar input[type="text"] { flex: 1; min-width: 190px; }
+  .hist-bar select { width: auto; min-width: 110px; }
+  .hitem { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface-2); cursor: pointer; flex-wrap: wrap; }
   .hitem:hover { border-color: var(--border-strong); }
-  .hitem .name { font-weight: 600; }
+  .hitem .name { font-weight: 600; color: var(--ink); }
+  .hitem .htitle { font-size: 12px; color: var(--ink-2); }
+  .hitem .spacer { flex: 1; }
+  .hitem .btn-mini { padding: 3px 9px; font-size: 11.5px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); color: var(--ink-2); }
+  .hitem .btn-mini:hover { border-color: var(--border-strong); color: var(--ink); }
+  .hitem .btn-mini.danger:hover { border-color: #ff6b6b; color: #ffb3b3; background: rgba(255, 107, 107, .14); }
+  .btn.mini { padding: 5px 10px; font-size: 12px; }
   .toast { position: fixed; left: 50%; bottom: 24px; transform: translate(-50%, 10px); padding: 9px 16px; border-radius: 10px; background: #1e2534; border: 1px solid var(--border-strong); color: var(--ink); font-size: 13px; opacity: 0; pointer-events: none; transition: all .18s; z-index: 99; box-shadow: 0 10px 30px rgba(0, 0, 0, .45); max-width: 80vw; }
   .toast.show { opacity: 1; transform: translate(-50%, 0); }
   .toast.err { border-color: rgba(255, 107, 107, .5); }
@@ -186,7 +202,32 @@
     <div id="uploadBar" class="bar hidden"><div id="uploadFill"></div></div>
   </section>
 
-  <section id="history" class="card hidden"><h2>历史任务</h2><div id="historyList" class="history"></div></section>
+  <section id="history" class="card hidden">
+    <div class="hist-head">
+      <h2>历史任务 <span id="histCount" class="hint" style="font-weight:400"></span></h2>
+      <div class="row">
+        <button id="btnOpenJobs" class="btn mini" type="button">打开 jobs 缓存</button>
+        <button id="btnOpenOutput" class="btn mini" type="button">打开 output 成品</button>
+        <button id="btnOpenInput" class="btn mini" type="button">打开 input 原视频</button>
+      </div>
+    </div>
+    <div id="histPaths" class="hist-paths"></div>
+    <div class="hist-bar">
+      <input id="histSearch" type="text" placeholder="搜索任务 ID / 文件名 / 标题 / 模型…" />
+      <select id="histFilter">
+        <option value="all">全部状态</option>
+        <option value="done">已完成</option>
+        <option value="awaiting_confirm">待确认</option>
+        <option value="awaiting_selection">待选人</option>
+        <option value="cancelled">已停止</option>
+        <option value="error">出错</option>
+      </select>
+      <label class="chk" title="删除或清理时，是否一并删除 output/<任务>/ 成品网页与视频副本"><input type="checkbox" id="histDelOutput" /> 连同成品一起删</label>
+      <button id="btnCleanUnfinished" class="btn mini" type="button">清理未完成</button>
+      <button id="btnCleanAll" class="btn mini danger" type="button">清空历史</button>
+    </div>
+    <div id="historyList" class="history"></div>
+  </section>
 
   <section id="job" class="hidden" style="display:flex;flex-direction:column;gap:14px;">
     <div class="job-head">
@@ -412,12 +453,27 @@
     const badge = $("keyBadge"); badge.textContent = cfg.llm.api_key ? "API Key 已就绪" : "未配置 API Key（可先模拟试跑）";
     badge.className = "badge " + (cfg.llm.api_key ? "ok" : "warn");
   }
+  let allJobs = [], storagePaths = null;
+
+  function fmtSize(bytes) {
+    bytes = Number(bytes || 0);
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+    return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  }
+  function fmtDate(ts) {
+    if (!ts) return "";
+    const d = new Date(ts * 1000);
+    const p = n => String(n).padStart(2, "0");
+    return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  }
   async function loadState() {
     const s = await api("/api/state");
     applyConfig(s.config, s.presets, s.density_presets);
+    storagePaths = s.paths || null;
+    allJobs = s.jobs || [];
     const m = s.models || {};
     $("modelsHint").textContent = `本地模型：YuNet ${m.yunet ? "✓" : "首次运行时下载"} · SFace ${m.sface ? "✓" : "首次运行时下载"} · FER+ 表情 ${m.ferplus ? "✓" : "首次运行时下载"} · Whisper ${Object.entries(m.whisper || {}).filter(([, v]) => v).map(([k]) => k).join(", ") || "首次运行时下载"}`;
-    renderHistory(s.jobs || []);
+    renderHistory(allJobs);
     return s;
   }
   function settingsPayload(includeKey) {
@@ -507,18 +563,101 @@
 
   // ----------------------------------------------------------------- history
   function renderHistory(jobs) {
-    const list = jobs.filter(j => !job || j.id !== job.id);
-    $("history").classList.toggle("hidden", !list.length);
-    $("historyList").innerHTML = "";
-    for (const j of list) {
+    allJobs = jobs || allJobs || [];
+    const baseList = allJobs.filter(j => !job || j.id !== job.id);
+    $("history").classList.toggle("hidden", !allJobs.length);
+    if (storagePaths) {
+      $("histPaths").innerHTML = "";
+      const items = [
+        ["缓存", storagePaths.jobs, storagePaths.jobs_bytes],
+        ["成品", storagePaths.output, storagePaths.output_bytes],
+        ["原视频", storagePaths.input, storagePaths.input_bytes],
+      ];
+      for (const [lbl, p, b] of items) {
+        const sp = document.createElement("span");
+        sp.innerHTML = `${lbl} <code></code>（${fmtSize(b)}）`;
+        sp.querySelector("code").textContent = p;
+        $("histPaths").appendChild(sp);
+      }
+    }
+    const q = ($("histSearch").value || "").trim().toLowerCase();
+    const stFilter = $("histFilter").value || "all";
+    const filtered = baseList.filter(j => {
+      if (stFilter !== "all" && j.status !== stFilter) return false;
+      if (!q) return true;
+      const hay = `${j.id} ${j.video_name || ""} ${j.title || ""} ${j.model || ""}`.toLowerCase();
+      return hay.includes(q);
+    });
+    $("histCount").textContent = `（显示 ${filtered.length} / 共 ${baseList.length} 条）`;
+    const listEl = $("historyList");
+    listEl.innerHTML = "";
+    if (!filtered.length) {
+      listEl.innerHTML = `<div class="hint" style="padding:10px 4px">没有匹配的历史任务</div>`;
+      return;
+    }
+    for (const j of filtered) {
       const el = document.createElement("div"); el.className = "hitem";
       const [label, cls] = STATE_LABEL[j.status] || [j.status, ""];
-      el.innerHTML = `<span class="name"></span><span class="badge ${cls}">${label}</span><span class="hint">${j.video_name}</span>`;
+      const busy = j.status === "analyzing" || j.status === "planning" || j.status === "generating";
+      const sz = j.size_bytes != null ? fmtSize(j.size_bytes) : "";
+      const dt = fmtDate(j.updated_at || j.created);
+      el.innerHTML = `<span class="name"></span><span class="badge ${cls}">${label}</span><span class="htitle"></span><span class="hint"></span><span class="spacer"></span>`;
       el.querySelector(".name").textContent = j.id;
+      el.querySelector(".htitle").textContent = j.title ? `《${j.title}》` : "";
+      el.querySelector(".hint").textContent = [j.model, j.video_name, sz, dt].filter(Boolean).join(" · ");
+      if (j.has_output) {
+        const bOpen = document.createElement("button");
+        bOpen.type = "button"; bOpen.className = "btn-mini"; bOpen.textContent = "打开成品";
+        bOpen.addEventListener("click", e => { e.stopPropagation(); window.open(`/output/${encodeURIComponent(j.id)}/index.html`, "_blank"); });
+        el.appendChild(bOpen);
+      }
+      if (!busy) {
+        const bDel = document.createElement("button");
+        bDel.type = "button"; bDel.className = "btn-mini danger"; bDel.textContent = "删除";
+        bDel.addEventListener("click", async e => {
+          e.stopPropagation();
+          const incOut = $("histDelOutput").checked;
+          const tip = incOut ? `确定删除「${j.id}」的缓存和 output 成品吗？（不会删除 input 原视频）` : `确定清理「${j.id}」的 jobs 缓存吗？（output 成品会保留）`;
+          if (!confirm(tip)) return;
+          try {
+            const r = await api(`/api/jobs/${encodeURIComponent(j.id)}/delete`, post({ include_output: incOut }));
+            toast(`已删除「${j.id}」，释放 ${fmtSize(r.freed_bytes)}`);
+            await loadState();
+          } catch (err) { toast(err.message, true); }
+        });
+        el.appendChild(bDel);
+      }
       el.addEventListener("click", () => openJob(j.id));
-      $("historyList").appendChild(el);
+      listEl.appendChild(el);
     }
   }
+  $("histSearch").addEventListener("input", () => renderHistory());
+  $("histFilter").addEventListener("change", () => renderHistory());
+  $("btnOpenJobs").addEventListener("click", () => api("/api/history/open_dir", post({ target: "jobs" })).catch(e => toast(e.message, true)));
+  $("btnOpenOutput").addEventListener("click", () => api("/api/history/open_dir", post({ target: "output" })).catch(e => toast(e.message, true)));
+  $("btnOpenInput").addEventListener("click", () => api("/api/history/open_dir", post({ target: "input" })).catch(e => toast(e.message, true)));
+  $("btnCleanUnfinished").addEventListener("click", async () => {
+    const incOut = $("histDelOutput").checked;
+    const cnt = allJobs.filter(j => j.status !== "done" && j.status !== "analyzing" && j.status !== "planning" && j.status !== "generating").length;
+    if (!cnt) { toast("没有可清理的未完成任务"); return; }
+    if (!confirm(`确定清理 ${cnt} 个未完成任务${incOut ? "（含对应 output 目录）" : "（仅 jobs 缓存）"}？`)) return;
+    try {
+      const r = await api("/api/history/cleanup", post({ mode: "unfinished", include_output: incOut }));
+      toast(`已清理 ${r.deleted.length} 个未完成任务，释放 ${fmtSize(r.freed_bytes)}`);
+      await loadState();
+    } catch (e) { toast(e.message, true); }
+  });
+  $("btnCleanAll").addEventListener("click", async () => {
+    const incOut = $("histDelOutput").checked;
+    const cnt = allJobs.filter(j => j.status !== "analyzing" && j.status !== "planning" && j.status !== "generating").length;
+    if (!cnt) { toast("没有可清理的任务"); return; }
+    if (!confirm(`确定清空全部 ${cnt} 个历史任务${incOut ? "（⚠️ 连同所有 output 成品网页一起删除！）" : "（仅删除 jobs 缓存，保留 output 成品）"}？不会删除 input 原视频。`)) return;
+    try {
+      const r = await api("/api/history/cleanup", post({ mode: "all", include_output: incOut }));
+      toast(`已清空 ${r.deleted.length} 个任务，释放 ${fmtSize(r.freed_bytes)}`);
+      await loadState();
+    } catch (e) { toast(e.message, true); }
+  });
 
   // ---------------------------------------------------------------------- job
   async function openJob(id) {
