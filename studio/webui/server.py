@@ -498,6 +498,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if not parts:
                 return self._file(Path(__file__).with_name("index.html"))
+            if parts == ["compare"]:
+                return self._file(Path(__file__).with_name("compare.html"))
             if parts[0] == "api":
                 return self._get_api(parts[1:], parse_qs(url.query))
             if parts[0] == "video" and len(parts) == 2:
@@ -572,6 +574,35 @@ class Handler(BaseHTTPRequestHandler):
             }
             return self._json({"config": config.redact(cfg), "presets": config.PRESETS, "density_presets": config.DENSITY_PRESETS,
                                "has_key": config.has_key(cfg), "models": models, "jobs": jobs, "paths": paths, "chrome": True})
+        if parts == ["compare"]:
+            a_id = (q.get("a") or [""])[0]
+            b_id = (q.get("b") or [""])[0]
+            if not SAFE_ID.match(a_id) or not SAFE_ID.match(b_id):
+                return self._json({"ok": False, "error": "参数无效"}, HTTPStatus.BAD_REQUEST)
+            pa = config.JOBS_DIR / a_id / "emotion_data.json"
+            pb = config.JOBS_DIR / b_id / "emotion_data.json"
+            if not pa.is_file() or not pb.is_file():
+                return self._json({"ok": False, "error": "找不到对应的 emotion_data.json"}, HTTPStatus.NOT_FOUND)
+            from studio.eval import compare as eval_compare
+            emo_a = json.loads(pa.read_text(encoding="utf-8"))
+            emo_b = json.loads(pb.read_text(encoding="utf-8"))
+            def _u(jid):
+                up = config.JOBS_DIR / jid / "usage.json"
+                if not up.is_file():
+                    return None
+                raw = json.loads(up.read_text(encoding="utf-8")) or []
+                return {
+                    "calls": len(raw),
+                    "prompt_tokens": sum(int(x.get("prompt_tokens") or 0) for x in raw),
+                    "completion_tokens": sum(int(x.get("completion_tokens") or 0) for x in raw),
+                    "seconds": round(sum(float(x.get("seconds") or 0) for x in raw), 1),
+                }
+            return self._json({
+                "ok": True,
+                "a": {"id": a_id, "emotion": emo_a, "usage": _u(a_id)},
+                "b": {"id": b_id, "emotion": emo_b, "usage": _u(b_id)},
+                "metrics": eval_compare(emo_b, emo_a),
+            })
         if parts == ["events"]:
             return self._sse()
         if len(parts) == 2 and parts[0] == "jobs":

@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>双版本对比 · 情绪观察台</title>
+<style>
+  :root {
+    --bg: #0b0e14; --surface: #121722; --surface-2: #181f2e; --border: #252e42;
+    --border-strong: #374563; --ink: #e8edf7; --ink-2: #b9c4d8; --muted: #7f8ca4;
+    --accent: #38bdf8; --ok: #4ade80; --warn: #fbbf24; --err: #ff6b6b;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; background: var(--bg); color: var(--ink); font-size: 13.5px; line-height: 1.5; }
+  .wrap { max-width: 1280px; margin: 0 auto; padding: 18px 20px 36px; display: flex; flex-direction: column; gap: 14px; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  h1 { margin: 0; font-size: 18px; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+  .pickers { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  @media (max-width: 780px) { .pickers { grid-template-columns: 1fr; } }
+  .picker { display: flex; flex-direction: column; gap: 5px; }
+  .picker label { font-size: 12px; color: var(--muted); display: flex; align-items: center; justify-content: space-between; }
+  select, button { font: inherit; color: var(--ink); background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px; }
+  button { cursor: pointer; }
+  button:hover, select:hover { border-color: var(--border-strong); }
+  .metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+  .mitem { background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }
+  .mitem .k { font-size: 11.5px; color: var(--muted); }
+  .mitem .v { font-size: 20px; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .mitem .s { font-size: 11px; color: var(--ink-2); }
+  .tl-box { display: flex; flex-direction: column; gap: 6px; }
+  .tl-row { display: flex; align-items: center; gap: 10px; }
+  .tl-lbl { width: 84px; font-size: 12px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  canvas.tl { width: 100%; height: 40px; border-radius: 8px; border: 1px solid var(--border); background: #0e121b; cursor: pointer; flex: 1; }
+  .scrub-row { display: flex; align-items: center; gap: 10px; }
+  .scrub-row input[type="range"] { flex: 1; }
+  .num { font-variant-numeric: tabular-nums; }
+  .dual { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  @media (max-width: 780px) { .dual { grid-template-columns: 1fr; } }
+  .snap { background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 6px; }
+  .snap-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .pill { padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; color: #0b0e14; }
+  .badge { font-size: 11px; color: var(--ink-2); background: var(--surface); border: 1px solid var(--border); padding: 1px 6px; border-radius: 4px; }
+  .hint { color: var(--muted); font-size: 12px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+  th { color: var(--muted); font-weight: 500; font-size: 11.5px; }
+  tr.diff-row { cursor: pointer; }
+  tr.diff-row:hover { background: var(--surface-2); }
+  .scroll-tbl { max-height: 300px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #2e3748 transparent; }
+  a.lnk { color: var(--accent); text-decoration: none; font-size: 12px; }
+  a.lnk:hover { text-decoration: underline; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>双版本情绪对比</h1>
+    <div style="display:flex;gap:8px;align-items:center;">
+      <a class="lnk" href="/">← 返回工作台</a>
+    </div>
+  </header>
+
+  <section class="card">
+    <div class="pickers">
+      <div class="picker">
+        <label><span>版本 A（参考）</span><a id="openA" class="lnk" target="_blank">打开观察台 ↗</a></label>
+        <select id="selA"></select>
+        <div id="metaA" class="hint"></div>
+      </div>
+      <div class="picker">
+        <label><span>版本 B（对比）</span><a id="openB" class="lnk" target="_blank">打开观察台 ↗</a></label>
+        <select id="selB"></select>
+        <div id="metaB" class="hint"></div>
+      </div>
+    </div>
+    <div class="metrics" id="metrics"></div>
+  </section>
+
+  <section class="card">
+    <div class="tl-box">
+      <div class="tl-row"><span class="tl-lbl" id="lblA">版本 A</span><canvas id="cvA" class="tl"></canvas></div>
+      <div class="tl-row"><span class="tl-lbl" id="lblB">版本 B</span><canvas id="cvB" class="tl"></canvas></div>
+    </div>
+    <div class="scrub-row">
+      <span class="hint">同步时间点</span>
+      <input id="scrub" type="range" min="0" max="100" step="0.1" value="0" />
+      <span id="curT" class="num" style="min-width:60px;text-align:right;">00:00.0</span>
+    </div>
+    <div class="dual">
+      <div class="snap" id="snapA"></div>
+      <div class="snap" id="snapB"></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div style="display:flex;align-items:center;justify-content:space-between;">
+      <strong>分歧时刻明细（点击跳转）</strong>
+      <span id="diffCount" class="hint"></span>
+    </div>
+    <div class="scroll-tbl">
+      <table>
+        <thead><tr><th>时间</th><th>版本 A 主情绪</th><th>版本 B 主情绪</th><th>张力 (A/B)</th><th>一致度</th></tr></thead>
+        <tbody id="diffBody"></tbody>
+      </table>
+    </div>
+  </section>
+</div>
+
+<script>
+(function () {
+  "use strict";
+  const $ = id => document.getElementById(id);
+  const params = new URLSearchParams(location.search);
+  let data = null, maxDur = 10, dimMapA = {}, dimMapB = {}, grpMap = {};
+
+  const fmtT = s => {
+    s = Math.max(0, Number(s) || 0);
+    return `${String(Math.floor(s / 60)).padStart(2, "0")}:${(s % 60).toFixed(1).padStart(4, "0")}`;
+  };
+  const fmtTok = u => u ? `${u.calls} 次 · ${((u.prompt_tokens || 0) / 1000).toFixed(1)}K+${((u.completion_tokens || 0) / 1000).toFixed(1)}K tok · ${u.seconds}s` : "无用量记录";
+
+  function buildMap(emo) {
+    const m = {};
+    for (const d of (emo.dimensions || [])) m[d.id] = d;
+    for (const g of (emo.groups || [])) grpMap[g.id] = g;
+    return m;
+  }
+  function topOf(kf, map) {
+    const sc = kf.scores || {};
+    let best = "", bv = -1;
+    for (const [k, v] of Object.entries(sc)) {
+      if (v > bv) { bv = v; best = k; }
+    }
+    const meta = map[best] || { label: best, color: "#64748b", group: "" };
+    return { id: best, pct: Math.round(bv), label: meta.label, color: meta.color, group: meta.group };
+  }
+  function nearestKf(emo, t) {
+    const kfs = (emo.keyframes || []).filter(k => !k.outro);
+    if (!kfs.length) return null;
+    let best = kfs[0], bd = Math.abs(kfs[0].t - t);
+    for (const k of kfs) {
+      const d = Math.abs(k.t - t);
+      if (d < bd) { bd = d; best = k; }
+    }
+    return best;
+  }
+  function drawTimeline(cv, emo, map, curT) {
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const w = cv.clientWidth || 800, h = cv.clientHeight || 40;
+    cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+    const ctx = cv.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    const kfs = (emo.keyframes || []).filter(k => !k.outro);
+    if (!kfs.length) return;
+    kfs.forEach((kf, i) => {
+      const x0 = (kf.t / maxDur) * w;
+      const x1 = ((i + 1 < kfs.length ? kfs[i + 1].t : Math.min(maxDur, kf.t + 2.5)) / maxDur) * w;
+      const top = topOf(kf, map);
+      ctx.fillStyle = top.color;
+      ctx.globalAlpha = 0.85;
+      ctx.fillRect(x0, 0, Math.max(1.5, x1 - x0), h);
+    });
+    ctx.globalAlpha = 1;
+    // Drama polyline
+    ctx.strokeStyle = "rgba(255,255,255,0.85)";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    kfs.forEach((kf, i) => {
+      const x = (kf.t / maxDur) * w;
+      const y = h - Math.max(0, Math.min(100, kf.drama || 0)) / 100 * (h - 4) - 2;
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+    // Playhead
+    const px = (curT / maxDur) * w;
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(px, 0); ctx.lineTo(px, h); ctx.stroke();
+  }
+  function renderSnap(el, title, side, t) {
+    const kf = nearestKf(side.emotion, t);
+    const map = side === data.a ? dimMapA : dimMapB;
+    if (!kf) { el.innerHTML = `<span class="hint">无数据</span>`; return; }
+    const top = topOf(kf, map);
+    el.innerHTML = `<div class="snap-head"><strong></strong><span class="pill"></span><span class="badge num"></span><span class="badge ae" style="display:none"></span></div><div class="q" style="font-size:12.5px;color:#e2e8f0"></div><div class="c hint"></div>`;
+    el.querySelector("strong").textContent = `${title} · ${fmtT(kf.t)}`;
+    const pill = el.querySelector(".pill");
+    pill.textContent = `${top.label} ${top.pct}%`;
+    pill.style.background = top.color;
+    el.querySelector(".badge").textContent = `张力 ${Math.round(kf.drama || 0)}`;
+    if (kf.audio_emotion) {
+      const ae = el.querySelector(".ae");
+      ae.style.display = "inline-block";
+      ae.textContent = `声学 ${kf.audio_emotion}`;
+    }
+    el.querySelector(".q").textContent = kf.quote ? `台词：${kf.quote}` : "";
+    el.querySelector(".c").textContent = kf.comment || "";
+  }
+  function updateAt(t) {
+    if (!data) return;
+    t = Math.max(0, Math.min(maxDur, Number(t) || 0));
+    $("scrub").value = t;
+    $("curT").textContent = fmtT(t);
+    drawTimeline($("cvA"), data.a.emotion, dimMapA, t);
+    drawTimeline($("cvB"), data.b.emotion, dimMapB, t);
+    renderSnap($("snapA"), data.a.id, data.a, t);
+    renderSnap($("snapB"), data.b.id, data.b, t);
+  }
+  function renderMetrics(m) {
+    const lag = m.avg_shift_lag_s != null ? `${m.avg_shift_lag_s.toFixed(2)}s` : "—";
+    const items = [
+      ["主情绪一致率", `${Math.round((m.top1_agreement || 0) * 100)}%`, `${m.top1_hits}/${m.compared}`],
+      ["6 大类一致率", `${Math.round((m.group_agreement || 0) * 100)}%`, `${m.group_hits}/${m.compared}`],
+      ["张力相关 (Spearman)", `${(m.drama_spearman || 0) >= 0 ? "+" : ""}${(m.drama_spearman || 0).toFixed(2)}`, `MAE ${m.drama_mae}`],
+      ["效价 MAE", `${(m.valence_mae || 0).toFixed(2)}`, `燃爆↔暴怒错位 ${m.hype_outburst_swaps || 0} 次`],
+      ["情绪切换次数", `${m.shift_count_ref} / ${m.shift_count_auto}`, `对齐延迟 ${lag}`],
+      ["关键帧数 (A / B)", `${m.ref_keyframes} / ${m.auto_keyframes}`, `章节对齐 ${Math.round((m.chapter_alignment || 0) * 100)}%`],
+    ];
+    $("metrics").innerHTML = items.map(([k, v, s]) =>
+      `<div class="mitem"><div class="k">${k}</div><div class="v">${v}</div><div class="s">${s}</div></div>`
+    ).join("");
+  }
+  function renderDiffs(m) {
+    const tbody = $("diffBody");
+    tbody.innerHTML = "";
+    const rows = (m.matches || []).filter(r => !r.hit);
+    $("diffCount").textContent = `共 ${rows.length} 处主情绪不同（总比较 ${(m.matches || []).length} 帧）`;
+    for (const r of rows) {
+      const tr = document.createElement("tr"); tr.className = "diff-row";
+      const ra = (dimMapA[r.ref_top] || {}).label || r.ref_top;
+      const rb = (dimMapB[r.auto_top] || {}).label || r.auto_top || "—";
+      tr.innerHTML = `<td class="num">${fmtT(r.t)}</td><td></td><td></td><td class="num">${r.ref_drama ?? "—"} / ${r.auto_drama ?? "—"}</td><td>${r.group_hit ? "同大类" : "跨大类"}</td>`;
+      tr.children[1].textContent = ra;
+      tr.children[2].textContent = rb;
+      tr.addEventListener("click", () => updateAt(r.t));
+      tbody.appendChild(tr);
+    }
+  }
+  async function loadCompare(a, b) {
+    history.replaceState(null, "", `/compare?a=${encodeURIComponent(a)}&b=${encodeURIComponent(b)}`);
+    const resp = await fetch(`/api/compare?a=${encodeURIComponent(a)}&b=${encodeURIComponent(b)}`);
+    const d = await resp.json();
+    if (!resp.ok || d.ok === false) {
+      $("metrics").innerHTML = `<div class="hint" style="color:var(--err)">加载失败：${d.error || resp.status}</div>`;
+      return;
+    }
+    data = d;
+    dimMapA = buildMap(d.a.emotion);
+    dimMapB = buildMap(d.b.emotion);
+    maxDur = Math.max(d.a.emotion.duration || 10, d.b.emotion.duration || 10);
+    $("scrub").max = maxDur.toFixed(1);
+    $("lblA").textContent = d.a.id; $("lblA").title = d.a.id;
+    $("lblB").textContent = d.b.id; $("lblB").title = d.b.id;
+    $("openA").href = `/output/${encodeURIComponent(d.a.id)}/index.html`;
+    $("openB").href = `/output/${encodeURIComponent(d.b.id)}/index.html`;
+    $("metaA").textContent = `${(d.a.emotion.meta || {}).model || "—"} · ${fmtTok(d.a.usage)}`;
+    $("metaB").textContent = `${(d.b.emotion.meta || {}).model || "—"} · ${fmtTok(d.b.usage)}`;
+    renderMetrics(d.metrics);
+    renderDiffs(d.metrics);
+    updateAt(0);
+  }
+  async function init() {
+    const s = await (await fetch("/api/state")).json();
+    const done = (s.jobs || []).filter(j => j.has_output || j.status === "done");
+    for (const sel of [$("selA"), $("selB")]) {
+      sel.innerHTML = "";
+      for (const j of done) {
+        const o = document.createElement("option");
+        o.value = j.id;
+        o.textContent = `${j.id}${j.model ? ` · ${j.model}` : ""}${j.title ? `（${j.title}）` : ""}`;
+        sel.appendChild(o);
+      }
+    }
+    if (done.length < 2) {
+      $("metrics").innerHTML = `<div class="hint">至少需要 2 个已完成任务才能对比。</div>`;
+      return;
+    }
+    const a = params.get("a") && done.some(j => j.id === params.get("a")) ? params.get("a") : done[0].id;
+    const b = params.get("b") && done.some(j => j.id === params.get("b")) ? params.get("b") : (done.find(j => j.id !== a) || done[1]).id;
+    $("selA").value = a; $("selB").value = b;
+    $("selA").addEventListener("change", () => loadCompare($("selA").value, $("selB").value));
+    $("selB").addEventListener("change", () => loadCompare($("selA").value, $("selB").value));
+    $("scrub").addEventListener("input", () => updateAt($("scrub").value));
+    for (const cv of [$("cvA"), $("cvB")]) {
+      cv.addEventListener("click", e => {
+        const r = cv.getBoundingClientRect();
+        updateAt(((e.clientX - r.left) / Math.max(1, r.width)) * maxDur);
+      });
+    }
+    window.addEventListener("resize", () => updateAt($("scrub").value));
+    await loadCompare(a, b);
+  }
+  init().catch(e => { $("metrics").innerHTML = `<div class="hint" style="color:var(--err)">初始化失败：${e.message}</div>`; });
+})();
+</script>
+</body>
+</html>

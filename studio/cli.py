@@ -164,13 +164,32 @@ def cmd_render(args):
 
 def cmd_eval(args):
     from studio.eval import compare, print_report
-    auto = json.load(open(args.auto, encoding="utf-8"))
-    ref = json.load(open(args.ref, encoding="utf-8"))
+
+    def _load_emo(target):
+        p = Path(target)
+        if p.is_dir():
+            p = p / "emotion_data.json"
+        return json.load(open(p, encoding="utf-8")), p.parent
+
+    auto, auto_dir = _load_emo(args.auto)
+    ref, _ = _load_emo(args.ref)
+    usage = None
+    up = auto_dir / "usage.json"
+    if up.is_file():
+        u = json.load(open(up, encoding="utf-8")) or []
+        usage = {
+            "calls": len(u),
+            "prompt_tokens": sum(int(x.get("prompt_tokens") or 0) for x in u),
+            "completion_tokens": sum(int(x.get("completion_tokens") or 0) for x in u),
+            "seconds": round(sum(float(x.get("seconds") or 0) for x in u), 1),
+        }
     rep = compare(auto, ref)
+    if usage:
+        rep["usage"] = usage
     if args.json:
         print(json.dumps(rep, ensure_ascii=False, indent=1))
     else:
-        print_report(rep)
+        print_report(rep, usage=usage)
     return 0 if rep["ok"] else 1
 
 

@@ -205,6 +205,58 @@ class ConfigTests(unittest.TestCase):
         self.assertNotIn("api_key", json.dumps(config.PRESETS))
 
 
+class AsrSkipAndEvalTests(unittest.TestCase):
+    def test_should_skip_whisper(self):
+        from studio import asr
+
+        cfg = synthetic_cfg()
+        cfg["asr"]["provider"] = "skip"
+        self.assertTrue(asr._should_skip_whisper(cfg))
+
+        cfg["asr"]["provider"] = "auto"
+        cfg["llm"]["model"] = "qwen3.8-omni-flash-realtime"
+        cfg["llm"]["audio_mode"] = "auto"
+        self.assertTrue(asr._should_skip_whisper(cfg))
+
+        cfg["llm"]["audio_mode"] = "off"
+        self.assertFalse(asr._should_skip_whisper(cfg))
+
+        cfg["llm"]["model"] = "glm-4.6v"
+        cfg["llm"]["audio_mode"] = "auto"
+        self.assertFalse(asr._should_skip_whisper(cfg))
+
+        cfg["asr"]["provider"] = "local"
+        cfg["llm"]["model"] = "qwen3.8-omni-flash"
+        self.assertFalse(asr._should_skip_whisper(cfg))
+
+    def test_eval_metrics_swaps_group_and_lag(self):
+        from studio import eval as ev
+
+        ref = {
+            "chapters": [{"t": 0.0, "label": "a"}],
+            "keyframes": [
+                {"t": 0.0, "scores": {"calm": 100}, "drama": 10, "valence": 0.05},
+                {"t": 2.0, "scores": {"hype": 100}, "drama": 90, "valence": 0.85},
+                {"t": 4.0, "scores": {"amused": 100}, "drama": 60, "valence": 0.68},
+            ],
+        }
+        auto = {
+            "chapters": [{"t": 0.2, "label": "a"}],
+            "keyframes": [
+                {"t": 0.0, "scores": {"calm": 100}, "drama": 15, "valence": 0.05},
+                {"t": 2.5, "scores": {"outburst": 100}, "drama": 85, "valence": -0.84},
+                {"t": 4.0, "scores": {"proud": 100}, "drama": 55, "valence": 0.74},
+            ],
+        }
+        rep = ev.compare(auto, ref)
+        self.assertEqual(rep["top1_hits"], 1)
+        self.assertEqual(rep["group_hits"], 2)  # calm==calm, amused/proud both happy
+        self.assertEqual(rep["hype_outburst_swaps"], 1)
+        self.assertAlmostEqual(rep["avg_shift_lag_s"], 0.25, places=2)  # |2.5-2.0|=0.5, |4.0-4.0|=0.0 -> 0.25
+        self.assertGreater(rep["valence_mae"], 0.3)
+        self.assertEqual(len(rep["confusion_pairs"]), 2)
+
+
 class ClientBodyTests(unittest.TestCase):
     def test_openai_and_anthropic_payloads(self):
         from studio.llm.client import Client

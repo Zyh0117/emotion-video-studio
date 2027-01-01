@@ -35,6 +35,19 @@ def clean_text(text):
     return " ".join(text.split())
 
 
+def _should_skip_whisper(cfg):
+    asr_cfg = cfg.get("asr") or {}
+    provider = str(asr_cfg.get("provider") or "local").lower()
+    if provider == "skip":
+        return True
+    if provider == "auto":
+        llm = cfg.get("llm") or {}
+        model = str(llm.get("model") or "").lower()
+        audio_mode = str(llm.get("audio_mode") or "auto").lower()
+        return audio_mode == "on" or (audio_mode == "auto" and "omni" in model)
+    return False
+
+
 def transcribe(video_path, job_dir, cfg, progress=None, should_stop=None):
     """Writes asr.json next to the other job artifacts and returns it."""
     progress = progress or (lambda *a: None)
@@ -47,7 +60,9 @@ def transcribe(video_path, job_dir, cfg, progress=None, should_stop=None):
     audio = probe.load_audio(video_path)
     energy = probe.audio_energy(audio)
 
-    if asr_cfg.get("provider") == "api":
+    if _should_skip_whisper(cfg):
+        result = {"provider": "skip", "model": "", "language": asr_cfg.get("language") or "", "segments": []}
+    elif asr_cfg.get("provider") == "api":
         result = _transcribe_api(video_path, duration, cfg, progress)
     else:
         result = _transcribe_local(audio, duration, asr_cfg, progress, should_stop=should_stop)
@@ -63,7 +78,10 @@ def transcribe(video_path, job_dir, cfg, progress=None, should_stop=None):
     features.add_prosody(out, audio)   # pitch / energy contours, pauses, rate, confidence
     with open(job_dir / "asr.json", "w", encoding="utf-8") as f:
         json.dump(out, f, ensure_ascii=False, indent=1)
-    progress("asr", 1.0, f"转写完成：{len(out['segments'])} 句")
+    if result["provider"] == "skip":
+        progress("asr", 1.0, "已跳过本地转写（仅保留音频能量与韵律供关键帧采样）")
+    else:
+        progress("asr", 1.0, f"转写完成：{len(out['segments'])} 句")
     return out
 
 

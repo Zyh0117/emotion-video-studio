@@ -180,7 +180,12 @@
       <span id="testResult" class="hint"></span>
     </div>
     <div class="grid">
-      <label>语音转写<select id="asrProvider"><option value="local">本地 faster-whisper（免费）</option><option value="api">API 转写</option></select></label>
+      <label>语音转写<select id="asrProvider">
+        <option value="local">本地 faster-whisper（免费）</option>
+        <option value="auto">自动（Omni 模型时跳过转写提速）</option>
+        <option value="skip">跳过转写（仅音频能量，最省时间）</option>
+        <option value="api">API 转写</option>
+      </select></label>
       <label>转写语言<select id="asrLang"><option value="">自动检测</option><option value="zh">中文</option><option value="en">英文</option><option value="ja">日文</option></select></label>
       <label>本地 Whisper 模型<select id="asrModel"><option value="small">small（快，首次约 0.5GB）</option><option value="medium">medium（更准，约 1.5GB）</option><option value="large-v3">large-v3（约 3GB）</option></select></label>
       <label>采样密度
@@ -223,7 +228,8 @@
         <option value="error">出错</option>
       </select>
       <label class="chk" title="删除或清理时，是否一并删除 output/<任务>/ 成品网页与视频副本"><input type="checkbox" id="histDelOutput" /> 连同成品一起删</label>
-      <button id="btnCleanOrphans" class="btn mini hidden" type="button" title="仅清理 input/ 中没有任何历史任务引用的孤儿原视频"></button>
+      <button id="btnCompare" class="btn mini hidden" type="button" title="勾选两条已完成任务后并排对比情绪时间轴与指标">对比所选 (0/2)</button>
+      <button id="btnCleanOrphans" class="btn mini hidden" type="button" title="仅清理 input/ 中没有任何 jobs 历史任务引用的孤儿原视频"></button>
       <button id="btnCleanUnfinished" class="btn mini" type="button">清理未完成</button>
       <button id="btnCleanAll" class="btn mini danger" type="button">清空历史</button>
     </div>
@@ -459,7 +465,7 @@
     const badge = $("keyBadge"); badge.textContent = cfg.llm.api_key ? "API Key 已就绪" : "未配置 API Key（可先模拟试跑）";
     badge.className = "badge " + (cfg.llm.api_key ? "ok" : "warn");
   }
-  let allJobs = [], storagePaths = null, savedPresets = null;
+  let allJobs = [], storagePaths = null, savedPresets = null, comparePick = [];
 
   function fmtSize(bytes) {
     bytes = Number(bytes || 0);
@@ -613,6 +619,22 @@
       const sz = j.size_bytes != null ? fmtSize(j.size_bytes) : "";
       const dt = fmtDate(j.updated_at || j.created);
       el.innerHTML = `<span class="name"></span><span class="badge ${cls}">${label}</span><span class="htitle"></span><span class="hint"></span><span class="spacer"></span>`;
+      if (j.has_output) {
+        const chk = document.createElement("input");
+        chk.type = "checkbox"; chk.title = "勾选以参与双版本对比";
+        chk.checked = comparePick.includes(j.id);
+        chk.addEventListener("click", e => {
+          e.stopPropagation();
+          if (chk.checked) {
+            if (!comparePick.includes(j.id)) comparePick.push(j.id);
+            if (comparePick.length > 2) comparePick.shift();
+          } else {
+            comparePick = comparePick.filter(x => x !== j.id);
+          }
+          renderHistory();
+        });
+        el.prepend(chk);
+      }
       el.querySelector(".name").textContent = j.id;
       el.querySelector(".htitle").textContent = j.title ? `《${j.title}》` : "";
       el.querySelector(".hint").textContent = [j.model, j.video_name, sz, dt].filter(Boolean).join(" · ");
@@ -641,7 +663,20 @@
       el.addEventListener("click", () => openJob(j.id));
       listEl.appendChild(el);
     }
+    comparePick = comparePick.filter(id => allJobs.some(j => j.id === id && j.has_output));
+    const bc = $("btnCompare");
+    const doneCnt = allJobs.filter(j => j.has_output).length;
+    bc.classList.toggle("hidden", doneCnt < 2);
+    bc.textContent = comparePick.length === 2 ? "打开双版本对比 (2/2)" : `对比所选 (${comparePick.length}/2)`;
+    bc.classList.toggle("primary", comparePick.length === 2);
   }
+  $("btnCompare").addEventListener("click", () => {
+    if (comparePick.length === 2) {
+      window.open(`/compare?a=${encodeURIComponent(comparePick[0])}&b=${encodeURIComponent(comparePick[1])}`, "_blank");
+    } else {
+      window.open("/compare", "_blank");
+    }
+  });
   $("histSearch").addEventListener("input", () => renderHistory());
   $("histFilter").addEventListener("change", () => renderHistory());
   $("btnOpenJobs").addEventListener("click", () => api("/api/history/open_dir", post({ target: "jobs" })).catch(e => toast(e.message, true)));
@@ -859,7 +894,9 @@
     $("calls").textContent = n ? (isRt ? `${Math.ceil(n / 6) + 1}（Realtime WS 音视频滑窗）` : (isOmni ? `${Math.ceil(n / 6) + 1}（原音频滑窗）` : n + 1)) : "–";
     $("imgs").textContent = n ? (isOmni ? `${n}（每帧1张+音频）` : `${n * 2 + 1}`) : "–";
     if (j.asr && !$("transcript").dataset.dirty) {
-      $("transcript").value = (j.asr.segments || []).map(s => `[${s.start.toFixed(2)}-${s.end.toFixed(2)}] ${s.text}`).join("\n");
+      const segs = j.asr.segments || [];
+      $("transcript").value = segs.map(s => `[${s.start.toFixed(2)}-${s.end.toFixed(2)}] ${s.text}`).join("\n");
+      $("transcript").placeholder = j.asr.provider === "skip" ? "（已跳过本地转写；Omni 模式将直接听取原音频）" : "";
     }
     const busy = j.status === "generating";
     $("btnGenerate").disabled = busy || !n; $("btnMock").disabled = busy || !n; $("btnReplan").disabled = busy; $("btnApplyTranscript").disabled = busy; $("btnReselect").disabled = busy;

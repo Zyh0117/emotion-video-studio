@@ -34,7 +34,7 @@ DEFAULTS = {
         "calibrate": False,          # off by default: text-only Pass C overwrote visual judgments in testing
     },
     "asr": {
-        "provider": "local",          # "local" | "api"
+        "provider": "local",          # "local" | "api" | "auto" (skip on Omni) | "skip" (energy only)
         "model": "small",             # local: tiny/base/small/medium/large-v3
         "language": "",               # "" = auto-detect, or "zh" / "en" / "ja"
         "beam_size": 3,               # 1 = greedy (fast); 3 = cleaner Chinese homophones; 5 = slowest
