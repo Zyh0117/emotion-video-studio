@@ -436,6 +436,14 @@ class Analyzer:
             return None
         h = max(32, int(round(img.shape[0] * width / max(1, img.shape[1]))))
         small = cv2.resize(img, (width, h), interpolation=cv2.INTER_AREA)
+        box = kf.get("_box")
+        if box and len(box) == 4:
+            bx, by, bw, bh = [float(v) for v in box]
+            x1 = max(0, min(width - 1, int(round(bx * width))))
+            y1 = max(0, min(h - 1, int(round(by * h))))
+            x2 = max(x1 + 1, min(width - 1, int(round((bx + bw) * width))))
+            y2 = max(y1 + 1, min(h - 1, int(round((by + bh) * h))))
+            cv2.rectangle(small, (x1, y1), (x2, y2), (128, 222, 74), 2)
         stamped = _badge(cv2, small, f"t={float(kf['t']):.2f}s")
         ok, buf = cv2.imencode(".jpg", stamped, [cv2.IMWRITE_JPEG_QUALITY, quality])
         return buf.tobytes() if ok else None
@@ -626,6 +634,20 @@ class Analyzer:
                     raise
         self.omni_scenes = [s for s in scenes if s]
         self.omni_asr = [r for r in rt_asrs if r]
+        failed = sorted(self.errors)
+        if failed and len(failed) < len(kfs):
+            self._check_stop()
+            progress("llm", 0.90, f"Omni 窗口漏掉 {len(failed)} 帧，自动单帧补跑…")
+            for n, orig_i in enumerate(failed):
+                self._check_stop()
+                self.errors.pop(orig_i, None)
+                res_map, sc, rt_asr = self._one_omni_window(video_path, duration, 900 + n, [(orig_i, kfs[orig_i])], progress)
+                if orig_i in res_map:
+                    results[orig_i] = res_map[orig_i]
+                if sc and sc not in self.omni_scenes:
+                    self.omni_scenes.append(sc)
+                if rt_asr:
+                    self.omni_asr.append(rt_asr)
         return results
 
     def run_omni_global(self, faces, kfs, results, asr, progress=None):

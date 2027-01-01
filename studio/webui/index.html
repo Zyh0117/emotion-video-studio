@@ -223,6 +223,7 @@
         <option value="error">出错</option>
       </select>
       <label class="chk" title="删除或清理时，是否一并删除 output/<任务>/ 成品网页与视频副本"><input type="checkbox" id="histDelOutput" /> 连同成品一起删</label>
+      <button id="btnCleanOrphans" class="btn mini hidden" type="button" title="仅清理 input/ 中没有任何历史任务引用的孤儿原视频"></button>
       <button id="btnCleanUnfinished" class="btn mini" type="button">清理未完成</button>
       <button id="btnCleanAll" class="btn mini danger" type="button">清空历史</button>
     </div>
@@ -584,6 +585,11 @@
         sp.querySelector("code").textContent = p;
         $("histPaths").appendChild(sp);
       }
+      const oc = Number(storagePaths.orphan_input_count || 0);
+      const ob = Number(storagePaths.orphan_input_bytes || 0);
+      const bo = $("btnCleanOrphans");
+      bo.classList.toggle("hidden", oc === 0);
+      if (oc > 0) bo.textContent = `清理孤儿原视频 (${oc} · ${fmtSize(ob)})`;
     }
     const q = ($("histSearch").value || "").trim().toLowerCase();
     const stFilter = $("histFilter").value || "all";
@@ -641,6 +647,17 @@
   $("btnOpenJobs").addEventListener("click", () => api("/api/history/open_dir", post({ target: "jobs" })).catch(e => toast(e.message, true)));
   $("btnOpenOutput").addEventListener("click", () => api("/api/history/open_dir", post({ target: "output" })).catch(e => toast(e.message, true)));
   $("btnOpenInput").addEventListener("click", () => api("/api/history/open_dir", post({ target: "input" })).catch(e => toast(e.message, true)));
+  $("btnCleanOrphans").addEventListener("click", async () => {
+    const oc = Number((storagePaths && storagePaths.orphan_input_count) || 0);
+    const ob = Number((storagePaths && storagePaths.orphan_input_bytes) || 0);
+    if (!oc) { toast("没有无关联的孤儿原视频"); return; }
+    if (!confirm(`确定删除 input/ 中 ${oc} 个没有任何历史任务引用的原视频（共 ${fmtSize(ob)}）？`)) return;
+    try {
+      const r = await api("/api/history/cleanup_orphans", post({}));
+      toast(`已清理 ${r.deleted.length} 个孤儿原视频，释放 ${fmtSize(r.freed_bytes)}`);
+      await loadState();
+    } catch (e) { toast(e.message, true); }
+  });
   $("btnCleanUnfinished").addEventListener("click", async () => {
     const incOut = $("histDelOutput").checked;
     const cnt = allJobs.filter(j => j.status !== "done" && j.status !== "analyzing" && j.status !== "planning" && j.status !== "generating").length;

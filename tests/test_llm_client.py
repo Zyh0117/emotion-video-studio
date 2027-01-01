@@ -556,6 +556,48 @@ class AnalyzerRepairTests(unittest.TestCase):
         self.assertIn("你说实话", gu)
         self.assertIn("声学情绪：happy", gu)
 
+    def test_omni_green_box_and_missed_frame_retry(self):
+        import cv2
+        import numpy as np
+        from unittest import mock as um
+
+        cfg = synthetic_cfg()
+        cfg["llm"]["model"] = "qwen3.8-omni-flash-realtime"
+        cfg["llm"]["api_key"] = "test-key"
+        with tempfile.TemporaryDirectory() as d:
+            jd = Path(d)
+            ok, buf = cv2.imencode(".jpg", np.zeros((200, 200, 3), dtype=np.uint8))
+            self.assertTrue(ok)
+            (jd / "f0.jpg").write_bytes(buf.tobytes())
+            kf_plain = {"idx": 0, "t": 1.0, "frames": [{"path": "f0.jpg"}], "context": {}}
+            kf_boxed = {"idx": 0, "t": 1.0, "frames": [{"path": "f0.jpg"}], "context": {}, "_box": [0.2, 0.2, 0.5, 0.5]}
+            a = analyze.Analyzer(cfg, client=type("C", (), {"usage_log": []})(), job_dir=jd)
+            img_plain = cv2.imdecode(np.frombuffer(a._omni_frame_jpeg(kf_plain, width=200), dtype=np.uint8), cv2.IMREAD_COLOR)
+            img_boxed = cv2.imdecode(np.frombuffer(a._omni_frame_jpeg(kf_boxed, width=200), dtype=np.uint8), cv2.IMREAD_COLOR)
+            # Green border pixel at (x=40, y=40) -> high G channel vs plain black frame
+            self.assertGreater(int(img_boxed[40, 40, 1]) - int(img_plain[40, 40, 1]), 150)
+
+            # Retry missed frame (first call drops kf[1], retry recovers kf[1])
+            calls = []
+            def fake_win(_vp, _dur, w_idx, batch, _prog=None):
+                calls.append([idx for idx, _ in batch])
+                if len(calls) == 1:
+                    a.errors[1] = "Omni 窗口缺少该关键帧输出"
+                    return {0: {"scores": {"calm": 100}, "drama": 10, "comment": "ok"}}, "s1", None
+                return {1: {"scores": {"amused": 100}, "drama": 60, "comment": "recovered"}}, "s2", {"t0": 0, "t1": 5, "transcript": "ha", "emotion": "happy"}
+
+            kfs = [
+                {"idx": 0, "t": 1.0, "frames": [{"path": "f0.jpg"}], "context": {}},
+                {"idx": 1, "t": 3.0, "frames": [{"path": "f0.jpg"}], "context": {}},
+            ]
+            with um.patch.object(a, "_one_omni_window", side_effect=fake_win):
+                res = a.run_omni_keyframes("v.mp4", kfs, {"duration": 10.0})
+            self.assertEqual(calls, [[0, 1], [1]])
+            self.assertEqual(res[0]["comment"], "ok")
+            self.assertEqual(res[1]["comment"], "recovered")
+            self.assertEqual(a.errors, {})
+            self.assertEqual(len(a.omni_asr), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

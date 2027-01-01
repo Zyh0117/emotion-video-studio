@@ -80,6 +80,35 @@ def _read_job_display_meta(job_dir):
     return title, model, updated
 
 
+def _orphan_input_files():
+    """Return video files in input/ that are not referenced by any on-disk job or active run."""
+    refs = set()
+    if config.JOBS_DIR.is_dir():
+        for d in config.JOBS_DIR.iterdir():
+            fp = d / "faces.json"
+            if d.is_dir() and fp.is_file():
+                try:
+                    name = json.loads(fp.read_text(encoding="utf-8")).get("video")
+                    if name:
+                        refs.add(str(name))
+                except Exception:  # noqa: BLE001
+                    pass
+    with _lock:
+        for run in _jobs.values():
+            if run.job and run.job.video:
+                refs.add(run.job.video.name)
+    out = []
+    if config.INPUT_DIR.is_dir():
+        for f in sorted(config.INPUT_DIR.iterdir()):
+            if f.is_file() and f.suffix.lower() in VIDEO_EXT and f.name not in refs:
+                try:
+                    sz = f.stat().st_size
+                except OSError:
+                    sz = 0
+                out.append((f, sz))
+    return out
+
+
 def _safe_rmtree(root, target_name):
     if not SAFE_ID.match(target_name):
         return 0
@@ -530,6 +559,7 @@ class Handler(BaseHTTPRequestHandler):
             with _lock:
                 jobs = [r.summary() for r in _jobs.values()]
             jobs.sort(key=lambda x: -(x.get("updated_at") or x.get("created") or 0))
+            orphans = _orphan_input_files()
             paths = {
                 "jobs": str(config.JOBS_DIR.resolve()),
                 "output": str(config.OUTPUT_DIR.resolve()),
@@ -537,6 +567,8 @@ class Handler(BaseHTTPRequestHandler):
                 "jobs_bytes": _dir_size(config.JOBS_DIR),
                 "output_bytes": _dir_size(config.OUTPUT_DIR),
                 "input_bytes": _dir_size(config.INPUT_DIR),
+                "orphan_input_count": len(orphans),
+                "orphan_input_bytes": sum(sz for _, sz in orphans),
             }
             return self._json({"config": config.redact(cfg), "presets": config.PRESETS, "density_presets": config.DENSITY_PRESETS,
                                "has_key": config.has_key(cfg), "models": models, "jobs": jobs, "paths": paths, "chrome": True})
@@ -621,6 +653,22 @@ class Handler(BaseHTTPRequestHandler):
                     freed += _safe_rmtree(config.OUTPUT_DIR, jid)
                 deleted.append(jid)
                 _emit("cleared", {"job": jid})
+            return self._json({"ok": True, "deleted": deleted, "freed_bytes": freed})
+        if parts == ["history", "cleanup_orphans"]:
+            base = config.INPUT_DIR.resolve()
+            deleted, freed = [], 0
+            for f, sz in _orphan_input_files():
+                target = f.resolve()
+                try:
+                    target.relative_to(base)
+                except ValueError:
+                    continue
+                try:
+                    target.unlink()
+                    deleted.append(target.name)
+                    freed += sz
+                except OSError:
+                    pass
             return self._json({"ok": True, "deleted": deleted, "freed_bytes": freed})
         if parts == ["test"]:
             try:

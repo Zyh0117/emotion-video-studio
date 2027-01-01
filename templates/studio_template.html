@@ -1014,6 +1014,27 @@
     border-radius: 50%;
   }
 
+  .audio-emo-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin-left: 8px;
+    padding: 1px 6px;
+    border-radius: 4px;
+    font-size: 10.5px;
+    color: var(--ink-2);
+    background: rgba(148, 163, 184, 0.14);
+    border: 1px solid rgba(148, 163, 184, 0.28);
+    vertical-align: middle;
+    white-space: nowrap;
+  }
+
+  .audio-emo-badge.contrast {
+    color: #fde68a;
+    background: rgba(245, 158, 11, 0.18);
+    border-color: rgba(245, 158, 11, 0.45);
+  }
+
   /* Drawer Editor */
   .editor-drawer {
     position: fixed;
@@ -1256,6 +1277,8 @@
       <button id="btnImport" class="btn-ghost" type="button" title="导入之前导出并修改过的 JSON，免 API 重渲染">导入 JSON</button>
       <input type="file" id="importFile" accept="application/json,.json" style="display:none;" />
       <button id="btnExport" class="btn-ghost" type="button">导出 JSON</button>
+      <button id="btnExportSrt" class="btn-ghost" type="button" title="导出 SRT 情绪字幕，可导入剪映 / PR">导出 SRT</button>
+      <button id="btnExportCsv" class="btn-ghost" type="button" title="导出 UTF-8 CSV 剪辑标记表">导出 CSV</button>
     </div>
   </header>
 
@@ -1336,7 +1359,7 @@
 
       <div class="commentary" id="commentaryBox">
         <div class="comment-main" id="commentText">加载中…</div>
-        <div class="comment-quote"><span class="quote-label">台词</span><span id="quoteText">—</span></div>
+        <div class="comment-quote"><span class="quote-label">台词</span><span id="quoteText">—</span><span class="audio-emo-badge" id="audioEmoBadge" style="display:none;"></span></div>
       </div>
 
       <div class="panel-tools">
@@ -1754,6 +1777,9 @@ window.__FACE_TRACK__ = /*__FACE_TRACK__*/null;
 
   const btnEdit = document.getElementById("btnEdit");
   const btnExport = document.getElementById("btnExport");
+  const btnExportSrt = document.getElementById("btnExportSrt");
+  const btnExportCsv = document.getElementById("btnExportCsv");
+  const audioEmoBadge = document.getElementById("audioEmoBadge");
   const editorDrawer = document.getElementById("editorDrawer");
   const scrim = document.getElementById("scrim");
   const btnCloseDrawer = document.getElementById("btnCloseDrawer");
@@ -2405,6 +2431,7 @@ window.__FACE_TRACK__ = /*__FACE_TRACK__*/null;
       cueFace.textContent = st.kf.face;
       cueVoice.textContent = st.kf.voice;
       cueBuddy.textContent = st.kf.buddy;
+      updateAudioEmoBadge(st.kf.audio_emotion, domId);
     }
     commentaryBox.style.borderLeftColor = domMeta.color;
     document.documentElement.style.setProperty("--accent", domMeta.color);
@@ -2596,17 +2623,116 @@ window.__FACE_TRACK__ = /*__FACE_TRACK__*/null;
     showToast("已恢复原始分析数据");
   });
 
-  function exportJson() {
-    const blob = new Blob([JSON.stringify(DATA, null, 2)], { type: "application/json;charset=utf-8" });
+  const AUDIO_EMO_ZH = {
+    happy: "开心", sad: "难过", angry: "生气", neutral: "平静",
+    surprised: "惊讶", fearful: "恐惧", disgusted: "嫌弃",
+  };
+  const AUDIO_EMO_POL = { happy: 1, surprised: 0, neutral: 0, sad: -1, angry: -1, fearful: -1, disgusted: -1 };
+  const GROUP_EMO_POL = { happy: 1, calm: 0, shock: 0, tense: -1, helpless: -1, angry: -1 };
+  function updateAudioEmoBadge(rawEmo, domId) {
+    if (!audioEmoBadge) return;
+    const key = String(rawEmo || "").trim().toLowerCase();
+    if (!key) {
+      audioEmoBadge.style.display = "none";
+      audioEmoBadge.classList.remove("contrast");
+      return;
+    }
+    const label = AUDIO_EMO_ZH[key] || rawEmo;
+    const aPol = key in AUDIO_EMO_POL ? AUDIO_EMO_POL[key] : 0;
+    const vPol = (DIM_MAP[domId] && DIM_MAP[domId].valence > 0.25) ? 1
+      : ((DIM_MAP[domId] && DIM_MAP[domId].valence < -0.25) ? -1
+        : (domId in GROUP_EMO_POL ? GROUP_EMO_POL[domId] : 0));
+    const isContrast = aPol !== 0 && vPol !== 0 && aPol !== vPol;
+    audioEmoBadge.textContent = isContrast ? `声学:${label} · 反差` : `声学:${label}`;
+    audioEmoBadge.title = isContrast ? "原音频声学情绪与当前画面/语义主导情绪相反，可能是反讽、憋笑或强装镇定" : "来自 Realtime 模型内置原音频声学情绪识别";
+    audioEmoBadge.classList.toggle("contrast", isContrast);
+    audioEmoBadge.style.display = "inline-flex";
+  }
+
+  function fmtSrtTime(sec) {
+    const s = Math.max(0, Number(sec) || 0);
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const ss = Math.floor(s % 60);
+    const ms = Math.round((s - Math.floor(s)) * 1000);
+    const p = (n, w = 2) => String(n).padStart(w, "0");
+    return `${p(h)}:${p(m)}:${p(ss)},${p(ms, 3)}`;
+  }
+
+  function topDimOf(kf) {
+    const sc = kf.scores || {};
+    const id = DIMS.reduce((best, d) => ((sc[d.id] || 0) > (sc[best] || 0) ? d.id : best), DIMS[0].id);
+    return { id, label: (DIM_MAP[id] && DIM_MAP[id].label) || id, pct: Math.round(sc[id] || 0) };
+  }
+
+  function chapterAtTime(t) {
+    let label = "";
+    for (const ch of (DATA.chapters || [])) {
+      if (ch.t <= t + 0.05) label = ch.label || "";
+    }
+    return label;
+  }
+
+  function downloadText(content, filename, mime) {
+    const blob = new Blob([content], { type: mime });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
-    a.download = "emotion_data_edited.json";
+    a.download = filename;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+
+  function safeFileStem() {
+    return String(DATA.title || "emotion").replace(/[\\/:*?"<>|\s]+/g, "_").slice(0, 40) || "emotion";
+  }
+
+  function exportJson() {
+    downloadText(JSON.stringify(DATA, null, 2), "emotion_data_edited.json", "application/json;charset=utf-8");
     showToast("已导出 JSON 文件");
+  }
+
+  function exportSrt() {
+    const kfs = (DATA.keyframes || []).filter(k => !k.outro);
+    if (!kfs.length) { showToast("没有可导出的关键帧"); return; }
+    const blocks = kfs.map((kf, i) => {
+      const start = kf.t;
+      const nextT = i + 1 < kfs.length ? kfs[i + 1].t : Math.max(kf.t + 1.5, OUTRO_START || DURATION);
+      const end = Math.max(start + 0.5, nextT);
+      const top = topDimOf(kf);
+      const q = (kf.quote && kf.quote !== "（无台词）") ? kf.quote : "";
+      const head = `[${top.label} ${top.pct}% · 张力${Math.round(kf.drama || 0)}]`;
+      const body = [q, kf.comment].filter(Boolean).join(" — ");
+      return `${i + 1}\n${fmtSrtTime(start)} --> ${fmtSrtTime(end)}\n${head} ${body}`;
+    });
+    downloadText(blocks.join("\n\n") + "\n", `${safeFileStem()}.srt`, "application/x-subrip;charset=utf-8");
+    showToast(`已导出 SRT 字幕（${kfs.length} 条）`);
+  }
+
+  function csvCell(v) {
+    const s = String(v == null ? "" : v);
+    return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  }
+
+  function exportCsv() {
+    const kfs = (DATA.keyframes || []).filter(k => !k.outro);
+    if (!kfs.length) { showToast("没有可导出的关键帧"); return; }
+    const lines = ["时间点,结束时间,章节,主导情绪,占比%,张力,效价,唤醒度,声学情绪,台词,解说"];
+    kfs.forEach((kf, i) => {
+      const end = i + 1 < kfs.length ? kfs[i + 1].t : Math.max(kf.t + 1.5, OUTRO_START || DURATION);
+      const top = topDimOf(kf);
+      lines.push([
+        fmtSecTenths(kf.t), fmtSecTenths(end), chapterAtTime(kf.t), top.label, top.pct,
+        Math.round(kf.drama || 0), (kf.valence || 0).toFixed(2), (kf.arousal || 0).toFixed(2),
+        kf.audio_emotion || "", kf.quote || "", kf.comment || "",
+      ].map(csvCell).join(","));
+    });
+    downloadText("\uFEFF" + lines.join("\r\n") + "\r\n", `${safeFileStem()}_markers.csv`, "text/csv;charset=utf-8");
+    showToast(`已导出 CSV 标记表（${kfs.length} 行）`);
   }
   btnExport.addEventListener("click", exportJson);
   btnExportDrawer.addEventListener("click", exportJson);
+  btnExportSrt.addEventListener("click", exportSrt);
+  btnExportCsv.addEventListener("click", exportCsv);
 
   // Import an edited export (or a re-run) without touching the API again.
   btnImport.addEventListener("click", () => importFile.click());
