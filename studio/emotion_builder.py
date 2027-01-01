@@ -14,13 +14,8 @@ def _default_result():
             "comment": "情绪平稳", "quote": "（无台词）", "face": "—", "voice": "—", "buddy": "—"}
 
 
-def build(kfs, results, global_info, faces, cfg, meta=None):
-    """kfs / results are index-aligned; results may contain None for failed calls."""
-    content = content_len(faces)
+def _build_kf_list(kfs, results, faces, cfg):
     freeze_runs = faces.get("freeze_runs") or []
-
-    # Failed calls: reuse the temporally nearest succeeded neighbour and flag it. Scores are re-normalised
-    # here so a partial / unnormalised dict from any upstream can never break the deck.
     ok_indices = [i for i, r in enumerate(results) if r and r.get("scores")]
     resolved = []
     for i, r in enumerate(results):
@@ -68,7 +63,6 @@ def build(kfs, results, global_info, faces, cfg, meta=None):
             **({"low_confidence": True} if r.get("low_confidence") else {}),
         })
 
-    # A calm beat on the outro page so the deck winds down instead of holding the last emotion.
     if faces["outro_start"] < faces["duration"] - 0.3:
         sc = dimensions.normalize_100(OUTRO_WEIGHTS)
         val, aro = dimensions.derive_va(sc)
@@ -78,6 +72,13 @@ def build(kfs, results, global_info, faces, cfg, meta=None):
             "face": "片尾转场 · 无人物画面", "voice": "—", "buddy": "—",
             "active": False, "freeze": False, "outro": True,
         })
+    return keyframes, sum(1 for k in keyframes if k.get("low_confidence"))
+
+
+def build(kfs, results, global_info, faces, cfg, meta=None):
+    """kfs / results are index-aligned; results may contain None for failed calls."""
+    content = content_len(faces)
+    keyframes, low_cnt = _build_kf_list(kfs, results, faces, cfg)
 
     author = (global_info.get("author") or "").strip()
     source_note = (f"{author} · " if author else "") + f"{faces['duration']:.1f} 秒 · {faces['width']}×{faces['height']}"
@@ -94,7 +95,21 @@ def build(kfs, results, global_info, faces, cfg, meta=None):
             "video": faces["video"], "generated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
             "content_seconds": round(content, 2), "model": (meta or {}).get("model", ""),
             "vision": (meta or {}).get("vision", ""), "errors": (meta or {}).get("errors", ""),
-            "low_confidence": sum(1 for k in keyframes if k.get("low_confidence")),
+            "low_confidence": low_cnt,
             "calibrated": int((meta or {}).get("calibrated", 0)),
+            **({"realtime_asr": meta["realtime_asr"]} if (meta or {}).get("realtime_asr") else {}),
         },
     }
+
+
+def build_dual(kfs, res_a, res_b, global_info, faces, cfg, meta=None):
+    """Build backward-compatible dual-subject emotion_data.json (top-level mirrors A, subjects holds A & B)."""
+    data = build(kfs, res_a, global_info, faces, cfg, meta=meta)
+    kfs_b, low_b = _build_kf_list(kfs, res_b, faces, cfg)
+    data["subjects"] = [
+        {"id": "A", "label": "人物 A", "color": "#4ade80", "keyframes": data["keyframes"]},
+        {"id": "B", "label": "人物 B", "color": "#38bdf8", "keyframes": kfs_b},
+    ]
+    data["meta"]["dual"] = True
+    data["meta"]["low_confidence_b"] = low_b
+    return data

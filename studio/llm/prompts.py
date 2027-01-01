@@ -156,6 +156,89 @@ def omni_batch_system():
     )
 
 
+def omni_dual_batch_system():
+    return OMNI_DUAL_BATCH_SYSTEM.format(
+        n_dims=len(dimensions.DIMENSIONS),
+        weight_ids=", ".join(dimensions.DIM_IDS),
+        taxonomy=dimensions.taxonomy_text(),
+    )
+
+
+def omni_dual_batch_user(batch_kfs, t0, t1, has_audio=True):
+    lines = []
+    for pos, kf in enumerate(batch_kfs):
+        c = kf.get("context") or {}
+        seg = c.get("segment") or {}
+        asr_txt = (seg.get("text") or "").strip()[:80]
+        ev = "、".join(c.get("events") or []) or ""
+        az = c.get("audio_z")
+        az_txt = f" 音量z={az:.1f}" if az is not None else ""
+        vis = f"A={'在画面' if kf.get('_box') else '暂离'}, B={'在画面' if kf.get('_box_b') else '暂离'}"
+        lines.append(f"- 图{pos + 1} t={float(kf['t']):.2f}s（{vis}；{az_txt}；触发:{kf.get('why', 'peak')}{' ' + ev if ev else ''}）参考转写：{asr_txt or '（无）'}")
+    ts_list = ", ".join(f"{float(kf['t']):.2f}" for kf in batch_kfs)
+    audio_note = (
+        f"已附 {t0:.1f}–{t1:.1f}s 真实原音频。请结合音色、停顿以及绿框 A / 蓝框 B 内的口型判断哪句话、哪个笑声属于哪个人物。"
+        if has_audio else
+        "本段无音轨，仅依据画面表情、绿框 A / 蓝框 B 和参考字幕判断。"
+    )
+    return (
+        f"【时间窗】{t0:.1f}–{t1:.1f}s（共 {len(batch_kfs)} 张按顺序排列的关键帧图片，每帧绿框=A、蓝框=B，左上角标有 t=秒数）\n"
+        f"【音频】{audio_note}\n"
+        f"【关键帧清单】\n" + "\n".join(lines) + "\n"
+        f"请严格按清单顺序覆盖全部 {len(batch_kfs)} 个时间点：{ts_list}，为每个时间点同时输出 `A` 和 `B` 两位人物的判断。"
+    )
+
+
+def omni_dual_global_user(faces, kfs, res_a, res_b, scenes, has_overview=False, rt_asr=None):
+    content = content_len(faces)
+    rows = []
+    for kf, ra, rb in zip(kfs, res_a, res_b):
+        t = round(float(kf["t"]), 2)
+        parts = []
+        if ra:
+            qa = "" if ra.get("quote") == "（无台词）" else (ra.get("quote") or "")
+            parts.append(f"A(d={ra.get('drama')}) {qa}｜{ra.get('comment') or ''}")
+        if rb:
+            qb = "" if rb.get("quote") == "（无台词）" else (rb.get("quote") or "")
+            parts.append(f"B(d={rb.get('drama')}) {qb}｜{rb.get('comment') or ''}")
+        if parts:
+            rows.append(f"[{t:.1f}s] " + " || ".join(parts))
+    scene_txt = "；".join(dict.fromkeys(s.strip() for s in (scenes or []) if s and s.strip()))[:300]
+    rt_lines = []
+    for item in (rt_asr or []):
+        if not isinstance(item, dict):
+            continue
+        tr = str(item.get("transcript") or "").strip()
+        em = str(item.get("emotion") or "").strip()
+        if not tr and not em:
+            continue
+        emo_tag = f"（声学情绪：{em}）" if em else ""
+        rt_lines.append(f"[{float(item.get('t0', 0.0)):.1f}–{float(item.get('t1', 0.0)):.1f}s]{emo_tag} {tr}")
+    rt_block = ("\n【Realtime 内置原音频听写与声学情绪】\n" + "\n".join(rt_lines)[:1200] + "\n") if rt_lines else ""
+    base = (
+        f"【视频信息】双人分析 · 时长 {faces['duration']:.1f} 秒；共 {len(faces.get('shots') or [1])} 个镜头；"
+        f"切镜时刻：{', '.join(f'{c:.2f}s' for c in faces['cuts']) or '无'}；"
+        f"片尾从 {faces['outro_start']:.1f} 秒开始。\n"
+        f"【各段真实场景观察】{scene_txt or '—'}\n"
+        f"{rt_block}"
+        f"【双人逐关键帧记录（A=绿框，B=蓝框）】\n"
+        + ("\n".join(rows) or "（无）")
+        + "\n\n【输出 JSON 结构】\n"
+        "{\n"
+        ' "title": "视频标题，≤20 字，概括两位人物的互动/反差与核心梗",\n'
+        ' "subtitle": "一句话说明内容（≤24 字）",\n'
+        ' "author": "作者/主播名（优先从总览图水印提取），无法判断填空字符串",\n'
+        ' "summary": "≤140 字：概括人物 A 与人物 B 的身份关系、互动主线与情绪反差",\n'
+        ' "chapters": [{"t": 0.0, "label": "章节名≤6字", "tag": "一句话看点≤12字"}],\n'
+        ' "stage_labels": {"cut": "切镜转场徽标≤10字", "freeze": "定格徽标≤10字", "outro": "片尾徽标≤10字"}\n'
+        "}\n"
+        f"要求：chapters 给 6–12 个，按时间升序，第一个 t=0，都在 0 到 {content:.1f} 秒之间。"
+    )
+    if has_overview:
+        base += "\n【总览图】已附全片总览拼图，请结合角落水印提取 author，并校对真实游戏/场景名称。"
+    return base
+
+
 def omni_batch_user(batch_kfs, t0, t1, has_audio=True):
     ts_list = [round(float(kf["t"]), 2) for kf in batch_kfs]
     lines = []
@@ -226,6 +309,25 @@ def omni_global_user(faces, kfs, results, scenes, has_overview=False, rt_asr=Non
     if has_overview:
         base += "\n【总览图】已附全片总览拼图，请结合角落水印提取 author，并校对真实游戏/场景名称。"
     return base
+
+
+OMNI_DUAL_BATCH_SYSTEM = """你是短视频双人多模态情绪分析师。你同时拿到一段【真实原音频】和若干张【带时间戳及绿/蓝方框的关键帧图片】。
+- **绿色方框（角标 A）= 人物 A**
+- **蓝色方框（角标 B）= 人物 B**
+
+【{n_dims} 个情绪维度】（每位人物各自输出整数权重，总和必须为 100）
+{taxonomy}
+
+【核心准则】
+1. **严格分离 A 与 B**：绝不把 A 的台词、笑声或表情错安到 B 头上（反之亦然）！判断说话人时优先结合原音色、停顿和绿框 A / 蓝框 B 内的口型；若某人在画面中暂离（清单标注「暂离」），则只根据声音或上下文反应合理判断，无台词填 `"（无台词）"`。
+2. **先观察再打分**：每人内部严格按 `quote` → `face` → `voice` → `weights` → `drama` → `comment` 顺序输出；`face` 只写该框内真实可见的表情动作，`voice` 只写原音频真实听到的语气。
+3. **情绪区分清晰**：`hype`（燃爆）= 正向兴奋狂吼/欢呼，`outburst`（暴怒）= 负面破防怒骂；`admire`（佩服）= 认可他人，`proud`（得意）= 自己稳赢暗爽；`embarrassed`（尴尬）/ `helpless`（无奈）/ `speechless`（无语）按真实程度分开。**A 与 B 的反差正是双人视频核心看点，请如实各自独立打分，不要机械复制同一组权重。**
+4. `weights` 只列非零的 2–4 个维度（总和恰为 100）；`drama` 范围 0–100；`comment` ≤30 字口语解说。
+5. 只输出一个 JSON 对象，不要 Markdown 代码块或任何解释。
+
+【输出 JSON 结构】
+{{"scene": "一句话准确说明画面和 A/B 互动关系", "items": [{{"t": 0.0, "A": {{"quote": "...", "face": "...", "voice": "...", "weights": {{"<维度id>": <占比>}}, "drama": <0-100>, "comment": "..."}}, "B": {{"quote": "...", "face": "...", "voice": "...", "weights": {{"<维度id>": <占比>}}, "drama": <0-100>, "comment": "..."}}}}]}}
+（可用维度 id 共 {n_dims} 个：{weight_ids}）"""
 
 
 OMNI_BATCH_SYSTEM = """你是短视频多模态情绪分析师。你同时拿到一段【真实原音频】和同一时间窗内若干张【带时间戳的关键帧图片】。

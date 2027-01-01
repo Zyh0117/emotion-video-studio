@@ -109,6 +109,7 @@ class Analyzer:
         self._vision_lock = threading.Lock()
         self._system = {}
         self.errors = {}
+        self.errors_b = {}
         self.omni_scenes = []
         self.omni_asr = []
         self._cur_frac = 0.0
@@ -437,13 +438,24 @@ class Analyzer:
         h = max(32, int(round(img.shape[0] * width / max(1, img.shape[1]))))
         small = cv2.resize(img, (width, h), interpolation=cv2.INTER_AREA)
         box = kf.get("_box")
-        if box and len(box) == 4:
-            bx, by, bw, bh = [float(v) for v in box]
+        box_b = kf.get("_box_b")
+
+        def _draw_box(b, bgr, tag=None):
+            if not b or len(b) != 4:
+                return
+            bx, by, bw, bh = [float(v) for v in b]
             x1 = max(0, min(width - 1, int(round(bx * width))))
             y1 = max(0, min(h - 1, int(round(by * h))))
             x2 = max(x1 + 1, min(width - 1, int(round((bx + bw) * width))))
             y2 = max(y1 + 1, min(h - 1, int(round((by + bh) * h))))
-            cv2.rectangle(small, (x1, y1), (x2, y2), (128, 222, 74), 2)
+            cv2.rectangle(small, (x1, y1), (x2, y2), bgr, 2)
+            if tag:
+                ly = max(14, y1 - 3)
+                cv2.rectangle(small, (x1, ly - 13), (x1 + 18, ly + 2), bgr, -1)
+                cv2.putText(small, tag, (x1 + 4, ly - 1), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (15, 18, 25), 1, cv2.LINE_AA)
+
+        _draw_box(box, (128, 222, 74), "A" if box_b is not None or kf.get("_dual") else None)
+        _draw_box(box_b, (248, 189, 56), "B")
         stamped = _badge(cv2, small, f"t={float(kf['t']):.2f}s")
         ok, buf = cv2.imencode(".jpg", stamped, [cv2.IMWRITE_JPEG_QUALITY, quality])
         return buf.tobytes() if ok else None
@@ -670,6 +682,251 @@ class Analyzer:
             obj = extract_json(self._call(messages, overview, 1200, "omni-global", stream=True))
             if obj is None:
                 obj = extract_json(self._call(messages, [], 1200, "omni-global-text", stream=True))
+        except CancelledError:
+            raise
+        except LLMError:
+            obj = None
+        info = parse_global(obj, faces)
+        if not info["chapters"]:
+            info["chapters"] = fallback_chapters(asr, faces)
+        if not info["title"]:
+            info["title"] = Path(faces["video"]).stem
+        progress("llm", 0.98, f"全局总结完成：《{info['title']}》")
+        return info
+
+    def _one_omni_dual_window(self, video_path, duration, w_idx, batch, progress=None):
+        from studio import probe
+
+        kfs = [kf for _, kf in batch]
+        t0 = max(0.0, float(kfs[0]["t"]) - 1.2)
+        t1 = min(float(duration), float(kfs[-1]["t"]) + 1.2)
+        rt = is_realtime_model(self.cfg["llm"].get("model", ""))
+        mp3, pcm = b"", b""
+        try:
+            if rt:
+                pcm = probe.extract_audio_pcm(video_path, t0, t1)
+            else:
+                mp3 = probe.extract_audio_mp3(video_path, t0, t1)
+        except Exception:  # noqa: BLE001
+            mp3, pcm = b"", b""
+        imgs = []
+        valid_pairs = []
+        for orig_i, kf in batch:
+            kf_d = {**kf, "_dual": True}
+            jb = self._omni_frame_jpeg(kf_d, width=480 if rt else 540, quality=76 if rt else 82)
+            if jb:
+                imgs.append(jb)
+                valid_pairs.append((orig_i, kf))
+        if not valid_pairs:
+            return {}, {}, "", None
+        kfs_ok = [kf for _, kf in valid_pairs]
+        img_ts = [float(kf["t"]) for kf in kfs_ok]
+        has_audio = bool(pcm if rt else mp3)
+        label = f"omniD{w_idx:02d}"
+        messages = [
+            {"role": "system", "content": prompts.omni_dual_batch_system()},
+            {"role": "user", "content": prompts.omni_dual_batch_user(kfs_ok, t0, t1, has_audio=has_audio)},
+        ]
+        obj, rt_asr = None, None
+        try:
+            if rt:
+                resp = self._call_full(messages, imgs, 3400, label, pcm=pcm, image_times=img_ts, window_t0=t0)
+                text = resp["text"]
+                if resp.get("realtime_asr"):
+                    rt_asr = {"t0": round(t0, 2), "t1": round(t1, 2), **resp["realtime_asr"]}
+            else:
+                text = self._call(messages, imgs, 3400, label, audio=mp3 or None, stream=True)
+            obj = extract_json(text)
+            if not isinstance(obj, dict) or not isinstance(obj.get("items"), list):
+                repair = messages + [{"role": "assistant", "content": text[:4000]}, {"role": "user", "content": prompts.REPAIR}]
+                obj = extract_json(self._call(repair, [], 3400, label + "-repair", stream=True))
+        except CancelledError:
+            raise
+        except ContentFilterError:
+            safe_msgs = [
+                {"role": "system", "content": prompts.omni_dual_batch_system()},
+                {"role": "user", "content": prompts.omni_dual_batch_user(kfs_ok, t0, t1, has_audio=has_audio) + _SAFE_OUTPUT_HINT},
+            ]
+            try:
+                if rt:
+                    resp = self._call_full(safe_msgs, imgs, 3400, label + "-safe", pcm=pcm, image_times=img_ts, window_t0=t0)
+                    obj = extract_json(resp["text"])
+                    if resp.get("realtime_asr"):
+                        rt_asr = {"t0": round(t0, 2), "t1": round(t1, 2), **resp["realtime_asr"]}
+                else:
+                    obj = extract_json(self._call(safe_msgs, imgs, 3400, label + "-safe", audio=mp3 or None, stream=True))
+            except CancelledError:
+                raise
+            except LLMError as exc:
+                if "未配置" in str(exc):
+                    raise
+                for orig_i, _ in valid_pairs:
+                    self.errors[orig_i] = str(exc)[:200]
+                    self.errors_b[orig_i] = str(exc)[:200]
+                return {}, {}, "", rt_asr
+        except LLMError as exc:
+            if _is_fatal_config_error(str(exc)):
+                hint = _model_hint(self.cfg["llm"].get("model", ""))
+                raise LLMError(f"{exc}{hint}") from exc
+            for orig_i, _ in valid_pairs:
+                self.errors[orig_i] = str(exc)[:200]
+                self.errors_b[orig_i] = str(exc)[:200]
+            return {}, {}, "", rt_asr
+
+        if not isinstance(obj, dict):
+            for orig_i, _ in valid_pairs:
+                self.errors[orig_i] = "Omni 双人窗口返回无法解析为 JSON"
+                self.errors_b[orig_i] = "Omni 双人窗口返回无法解析为 JSON"
+            return {}, {}, "", rt_asr
+
+        scene = str(obj.get("scene") or "").strip()
+        raw_items = obj.get("items") if isinstance(obj.get("items"), list) else []
+        out_a, out_b, used = {}, {}, set()
+
+        def _parse_slot(it, slot, kf):
+            sub = it.get(slot) or it.get(slot.lower())
+            if not isinstance(sub, dict):
+                return None
+            p = parse_keyframe(sub, kf.get("context"))
+            if p is not None and rt_asr and rt_asr.get("emotion"):
+                p["audio_emotion"] = rt_asr["emotion"]
+            return p
+
+        for pos, (orig_i, kf) in enumerate(valid_pairs):
+            kt = float(kf["t"])
+            best_j, best_d = None, 1e9
+            for j, it in enumerate(raw_items):
+                if j in used or not isinstance(it, dict):
+                    continue
+                try:
+                    dt = abs(float(it.get("t")) - kt)
+                except (TypeError, ValueError):
+                    continue
+                if dt < best_d and dt <= 2.0:
+                    best_d, best_j = dt, j
+            if best_j is not None:
+                pa = _parse_slot(raw_items[best_j], "A", kf)
+                pb = _parse_slot(raw_items[best_j], "B", kf)
+                if pa is not None:
+                    out_a[orig_i] = pa
+                if pb is not None:
+                    out_b[orig_i] = pb
+                used.add(best_j)
+        if len(raw_items) == len(valid_pairs):
+            for pos, (orig_i, kf) in enumerate(valid_pairs):
+                if pos in used or not isinstance(raw_items[pos], dict):
+                    continue
+                if orig_i not in out_a:
+                    pa = _parse_slot(raw_items[pos], "A", kf)
+                    if pa is not None:
+                        out_a[orig_i] = pa
+                if orig_i not in out_b:
+                    pb = _parse_slot(raw_items[pos], "B", kf)
+                    if pb is not None:
+                        out_b[orig_i] = pb
+                used.add(pos)
+        for orig_i, _ in valid_pairs:
+            if orig_i not in out_a:
+                self.errors[orig_i] = "Omni 双人窗口缺少人物 A 输出"
+            if orig_i not in out_b:
+                self.errors_b[orig_i] = "Omni 双人窗口缺少人物 B 输出"
+        return out_a, out_b, scene, rt_asr
+
+    def run_omni_dual_keyframes(self, video_path, kfs, faces, progress=None):
+        progress = progress or (lambda *a: None)
+        self.vision = True
+        self._bind_progress(progress)
+        self._check_stop()
+        windows = self._group_omni_windows(kfs)
+        total = max(1, len(windows))
+        duration = float(faces.get("duration") or 0.0)
+        res_a = [None] * len(kfs)
+        res_b = [None] * len(kfs)
+        scenes = [None] * len(windows)
+        rt_asrs = [None] * len(windows)
+        progress("llm", 0.04, f"双人音视频 Omni 分析：{len(kfs)} 帧分为 {len(windows)} 个窗口（绿框 A / 蓝框 B）…")
+        concurrency = min(2, max(1, int(self.cfg["llm"].get("concurrency", 2))))
+        done = 0
+        if concurrency == 1:
+            for w_idx, batch in enumerate(windows):
+                self._check_stop()
+                self._cur_frac = 0.05 + 0.85 * (w_idx / total)
+                oa, ob, sc, rt_asr = self._one_omni_dual_window(video_path, duration, w_idx, batch, progress)
+                for oi, v in oa.items():
+                    res_a[oi] = v
+                for oi, v in ob.items():
+                    res_b[oi] = v
+                scenes[w_idx] = sc
+                rt_asrs[w_idx] = rt_asr
+                done += 1
+                self._cur_frac = 0.05 + 0.85 * (done / total)
+                progress("llm", self._cur_frac, f"双人音视频标注 {done}/{total} 窗口")
+        else:
+            with ThreadPoolExecutor(max_workers=concurrency) as pool:
+                futs = {pool.submit(self._one_omni_dual_window, video_path, duration, w_idx, batch, progress): w_idx
+                        for w_idx, batch in enumerate(windows)}
+                try:
+                    for fut in as_completed(futs):
+                        if self.should_stop and self.should_stop():
+                            for f in futs:
+                                f.cancel()
+                            raise CancelledError("已手动停止")
+                        w_idx = futs[fut]
+                        oa, ob, sc, rt_asr = fut.result()
+                        for oi, v in oa.items():
+                            res_a[oi] = v
+                        for oi, v in ob.items():
+                            res_b[oi] = v
+                        scenes[w_idx] = sc
+                        rt_asrs[w_idx] = rt_asr
+                        done += 1
+                        self._cur_frac = 0.05 + 0.85 * (done / total)
+                        progress("llm", self._cur_frac, f"双人音视频标注 {done}/{total} 窗口")
+                except Exception:
+                    for f in futs:
+                        f.cancel()
+                    raise
+        self.omni_scenes = [s for s in scenes if s]
+        self.omni_asr = [r for r in rt_asrs if r]
+        # Single-frame retry for any index missing A or B (skip if every frame failed).
+        missed = sorted(set(self.errors) | set(self.errors_b))
+        if missed and len(missed) < len(kfs):
+            self._check_stop()
+            progress("llm", 0.90, f"双人窗口漏掉 {len(missed)} 帧，自动单帧补跑…")
+            for n, orig_i in enumerate(missed):
+                self._check_stop()
+                self.errors.pop(orig_i, None)
+                self.errors_b.pop(orig_i, None)
+                oa, ob, sc, rt_asr = self._one_omni_dual_window(video_path, duration, 900 + n, [(orig_i, kfs[orig_i])], progress)
+                if orig_i in oa and res_a[orig_i] is None:
+                    res_a[orig_i] = oa[orig_i]
+                if orig_i in ob and res_b[orig_i] is None:
+                    res_b[orig_i] = ob[orig_i]
+                if sc and sc not in self.omni_scenes:
+                    self.omni_scenes.append(sc)
+                if rt_asr:
+                    self.omni_asr.append(rt_asr)
+        return res_a, res_b
+
+    def run_omni_dual_global(self, faces, kfs, res_a, res_b, asr, progress=None):
+        progress = progress or (lambda *a: None)
+        self._cur_frac = 0.92
+        self._bind_progress(progress)
+        self._check_stop()
+        progress("llm", 0.92, "基于双人互动记录生成全片标题与章节…")
+        overview = self._overview_image()
+        messages = [
+            {"role": "system", "content": prompts.GLOBAL_SYSTEM},
+            {"role": "user", "content": prompts.omni_dual_global_user(
+                faces, kfs, res_a, res_b, self.omni_scenes,
+                has_overview=bool(overview), rt_asr=self.omni_asr,
+            )},
+        ]
+        obj = None
+        try:
+            obj = extract_json(self._call(messages, overview, 1200, "omniD-global", stream=True))
+            if obj is None:
+                obj = extract_json(self._call(messages, [], 1200, "omniD-global-text", stream=True))
         except CancelledError:
             raise
         except LLMError:

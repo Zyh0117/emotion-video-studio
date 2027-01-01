@@ -1035,6 +1035,102 @@
     border-color: rgba(245, 158, 11, 0.45);
   }
 
+  .face-pill.below {
+    top: auto !important;
+    bottom: -34px !important;
+    left: 50% !important;
+    transform: translateX(-50%) !important;
+  }
+
+  .face-pill.compact {
+    font-size: 11px;
+    padding: 3px 7px 3px 5px;
+    gap: 4px;
+  }
+
+  .dual-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .dual-card {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--sub-color, #4ade80);
+    border-radius: 10px;
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .dual-card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+
+  .dual-sub-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--sub-color, #4ade80);
+  }
+
+  .dual-sub-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--sub-color, #4ade80);
+  }
+
+  .dual-comment {
+    font-size: 12.5px;
+    color: var(--ink);
+    line-height: 1.4;
+  }
+
+  .dual-quote {
+    font-size: 11.5px;
+    color: var(--muted);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .dual-bars {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    margin-top: 2px;
+  }
+
+  .dual-bar-row {
+    display: grid;
+    grid-template-columns: 44px 1fr 34px;
+    align-items: center;
+    gap: 6px;
+    font-size: 11.5px;
+  }
+
+  .dual-bar-track {
+    height: 7px;
+    background: rgba(255, 255, 255, 0.06);
+    border-radius: 999px;
+    overflow: hidden;
+  }
+
+  .dual-bar-fill {
+    height: 100%;
+    border-radius: 999px;
+    transition: width 0.15s ease;
+  }
+
   /* Drawer Editor */
   .editor-drawer {
     position: fixed;
@@ -1299,6 +1395,17 @@
               <span id="pillPct" class="num">0%</span>
             </div>
           </div>
+          <div class="face-box" id="faceBoxB">
+            <span class="corner tl"></span>
+            <span class="corner tr"></span>
+            <span class="corner bl"></span>
+            <span class="corner br"></span>
+            <div class="face-pill" id="facePillB">
+              <span id="pillIconB"></span>
+              <span id="pillLabelB">—</span>
+              <span id="pillPctB" class="num">0%</span>
+            </div>
+          </div>
         </div>
 
         <div class="stage-badge" id="stageBadge"><span class="dot"></span><span id="stageBadgeText">—</span></div>
@@ -1357,12 +1464,20 @@
         <div class="panel-clock num"><strong id="panelCur">00:00</strong> / <span id="panelDur">00:47</span></div>
       </div>
 
+      <div class="seg" id="subjectSeg" role="group" aria-label="人物视角" style="display:none;align-self:flex-start;">
+        <button id="btnSubDual" class="active" type="button">同屏</button>
+        <button id="btnSubA" type="button">人物 A</button>
+        <button id="btnSubB" type="button">人物 B</button>
+      </div>
+
+      <div id="dualPanel" class="dual-panel" style="display:none;"></div>
+
       <div class="commentary" id="commentaryBox">
         <div class="comment-main" id="commentText">加载中…</div>
         <div class="comment-quote"><span class="quote-label">台词</span><span id="quoteText">—</span><span class="audio-emo-badge" id="audioEmoBadge" style="display:none;"></span></div>
       </div>
 
-      <div class="panel-tools">
+      <div class="panel-tools" id="panelTools">
         <div class="seg" role="group" aria-label="情绪维度">
           <button id="btnDim12" class="active" type="button">全量维度</button>
           <button id="btnDim6" type="button">6 维经典</button>
@@ -1574,8 +1689,8 @@ window.__FACE_TRACK__ = /*__FACE_TRACK__*/null;
   }
 
   // Interpolate emotion state at time t (respecting scene cuts cleanly!)
-  function sampleEmotion(t) {
-    const kfs = DATA.keyframes;
+  function sampleEmotion(t, kfsOverride) {
+    const kfs = kfsOverride || DATA.keyframes;
     if (t <= kfs[0].t) {
       return {
         scoresFloat: { ...kfs[0].scores },
@@ -1651,8 +1766,8 @@ window.__FACE_TRACK__ = /*__FACE_TRACK__*/null;
   }
 
   // Interpolate face box at time t (snapping cleanly across cuts)
-  function sampleFace(t) {
-    const s = TRACK.samples;
+  function sampleFace(t, samplesOverride) {
+    const s = samplesOverride || TRACK.samples;
     if (!s || !s.length || t >= OUTRO_START - 0.04) return null;
     // Binary search
     let lo = 0, hi = s.length - 1;
@@ -1707,12 +1822,16 @@ window.__FACE_TRACK__ = /*__FACE_TRACK__*/null;
   }
 
   // State
+  const HAS_DUAL = Array.isArray(DATA.subjects) && DATA.subjects.length >= 2 && Array.isArray(TRACK.subjects) && TRACK.subjects.length >= 2;
+  let viewSubject = HAS_DUAL ? "dual" : "A";  // "dual" | "A" | "B"
   let modeDim = "12";      // "12" | "6"
   let sortMode = "rank";   // "rank" | "group"
   let showTrack = true;
   let lastOrderKey = "";
   let lastPillId = "";
+  let lastPillIdB = "";
   let lastCueKfIdx = -1;
+  let lastDualCueKey = "";
   let rafId = null;
 
   // DOM refs
@@ -1724,6 +1843,18 @@ window.__FACE_TRACK__ = /*__FACE_TRACK__*/null;
   const pillIcon = document.getElementById("pillIcon");
   const pillLabel = document.getElementById("pillLabel");
   const pillPct = document.getElementById("pillPct");
+  const faceBoxB = document.getElementById("faceBoxB");
+  const facePillB = document.getElementById("facePillB");
+  const pillIconB = document.getElementById("pillIconB");
+  const pillLabelB = document.getElementById("pillLabelB");
+  const pillPctB = document.getElementById("pillPctB");
+  const subjectSeg = document.getElementById("subjectSeg");
+  const btnSubDual = document.getElementById("btnSubDual");
+  const btnSubA = document.getElementById("btnSubA");
+  const btnSubB = document.getElementById("btnSubB");
+  const dualPanel = document.getElementById("dualPanel");
+  const panelTools = document.getElementById("panelTools");
+  const barsScrollEl = document.getElementById("barsScroll");
   const stageBadge = document.getElementById("stageBadge");
   const stageBadgeText = document.getElementById("stageBadgeText");
   const videoError = document.getElementById("videoError");
@@ -2321,6 +2452,124 @@ window.__FACE_TRACK__ = /*__FACE_TRACK__*/null;
     }
   });
 
+  function initDualUI() {
+    if (!HAS_DUAL) return;
+    subjectSeg.style.display = "inline-flex";
+    const applyView = mode => {
+      viewSubject = mode;
+      btnSubDual.classList.toggle("active", mode === "dual");
+      btnSubA.classList.toggle("active", mode === "A");
+      btnSubB.classList.toggle("active", mode === "B");
+      const isDual = mode === "dual";
+      dualPanel.style.display = isDual ? "flex" : "none";
+      commentaryBox.style.display = isDual ? "none" : "";
+      panelTools.style.display = isDual ? "none" : "";
+      barsScrollEl.style.display = isDual ? "none" : "";
+      if (!isDual) {
+        const sub = DATA.subjects.find(s => s.id === mode);
+        if (sub && Array.isArray(sub.keyframes)) {
+          DATA.keyframes = sub.keyframes;
+        }
+        populateKfSelect();
+        renderPeakButtons();
+      }
+      lastCueKfIdx = -1;
+      lastDualCueKey = "";
+      updateUI(video.currentTime || 0, true);
+    };
+    btnSubDual.addEventListener("click", () => applyView("dual"));
+    btnSubA.addEventListener("click", () => applyView("A"));
+    btnSubB.addEventListener("click", () => applyView("B"));
+    dualPanel.innerHTML = DATA.subjects.slice(0, 2).map(s => `
+      <div class="dual-card" id="dualCard${s.id}" style="--sub-color:${s.color}">
+        <div class="dual-card-head">
+          <span class="dual-sub-tag"><span class="dual-sub-dot"></span>${esc(s.label)}</span>
+          <span class="num" style="font-size:11px;color:var(--muted)" id="dualDra${s.id}">张力 0</span>
+        </div>
+        <div class="dual-comment" id="dualCom${s.id}">—</div>
+        <div class="dual-quote"><span id="dualQuo${s.id}">—</span><span class="audio-emo-badge" id="dualAe${s.id}" style="display:none;margin-left:0"></span></div>
+        <div class="dual-bars" id="dualBars${s.id}"></div>
+      </div>`).join("");
+    applyView("dual");
+  }
+
+  function renderDualCard(sub, st) {
+    const id = sub.id;
+    const comEl = document.getElementById(`dualCom${id}`);
+    const quoEl = document.getElementById(`dualQuo${id}`);
+    const draEl = document.getElementById(`dualDra${id}`);
+    const aeEl = document.getElementById(`dualAe${id}`);
+    const barsEl = document.getElementById(`dualBars${id}`);
+    if (!barsEl) return;
+    comEl.textContent = st.kf.comment || "—";
+    quoEl.textContent = st.kf.quote ? `「${st.kf.quote}」` : "";
+    draEl.textContent = `张力 ${Math.round(st.drama || 0)}`;
+    const activeIds = DIMS.map(d => d.id);
+    const ints = normalizeInts(st.scoresFloat, activeIds);
+    const top3 = [...activeIds].sort((a, b) => (st.scoresFloat[b] - st.scoresFloat[a])).slice(0, 3);
+    if (aeEl) {
+      const raw = String(st.kf.audio_emotion || "").trim().toLowerCase();
+      if (raw) {
+        const lbl = AUDIO_EMO_ZH[raw] || raw;
+        const aPol = raw in AUDIO_EMO_POL ? AUDIO_EMO_POL[raw] : 0;
+        const domM = DIM_MAP[top3[0]];
+        const vPol = (domM && domM.valence > 0.25) ? 1 : ((domM && domM.valence < -0.25) ? -1 : 0);
+        const contrast = aPol !== 0 && vPol !== 0 && aPol !== vPol;
+        aeEl.textContent = contrast ? `声学 ${lbl} · 反差` : `声学 ${lbl}`;
+        aeEl.classList.toggle("contrast", contrast);
+        aeEl.style.display = "inline-flex";
+      } else {
+        aeEl.style.display = "none";
+      }
+    }
+    barsEl.innerHTML = top3.map(did => {
+      const dm = DIM_MAP[did] || { label: did, color: sub.color };
+      const pct = ints[did] || 0;
+      return `<div class="dual-bar-row"><span>${esc(dm.label)}</span><div class="dual-bar-track"><div class="dual-bar-fill" style="width:${pct}%;background:${dm.color}"></div></div><span class="num" style="text-align:right">${pct}%</span></div>`;
+    }).join("");
+  }
+
+  function placeFaceBox(boxEl, pillEl, iconEl, labelEl, pctEl, face, boxColor, prefix, domId, domMeta, domPct, prevId, stageW, stageH, forceBelow) {
+    if (!face || stageW <= 0 || stageH <= 0) {
+      boxEl.classList.remove("visible");
+      return { id: prevId, rect: null };
+    }
+    const vw = video.videoWidth || 0;
+    const vh = video.videoHeight || 0;
+    let ox = 0, oy = 0, rw = stageW, rh = stageH;
+    if (vw > 0 && vh > 0) {
+      const vr = vw / vh, sr = stageW / stageH;
+      if (vr > sr) { rh = stageW / vr; oy = (stageH - rh) / 2; }
+      else { rw = stageH * vr; ox = (stageW - rw) / 2; }
+    }
+    const [bx, by, bw, bh] = face.box;
+    const px = ox + bx * rw;
+    const py = oy + by * rh;
+    const pw = bw * rw;
+    const ph = bh * rh;
+    const ink = contrastInk(boxColor);
+    boxEl.style.transform = `translate3d(${px.toFixed(1)}px, ${py.toFixed(1)}px, 0)`;
+    boxEl.style.width = `${pw.toFixed(1)}px`;
+    boxEl.style.height = `${ph.toFixed(1)}px`;
+    boxEl.style.setProperty("--box-color", boxColor);
+    boxEl.style.setProperty("--box-ink", ink);
+    boxEl.classList.add("visible");
+
+    const nearTop = py < 44;
+    const roomRight = ox + rw - (px + pw) > 120 || stageW - (px + pw) > 120;
+    pillEl.classList.toggle("compact", !!prefix);
+    pillEl.classList.toggle("below", !!forceBelow);
+    pillEl.classList.toggle("side-right", !forceBelow && nearTop && roomRight);
+    pillEl.classList.toggle("side-left", !forceBelow && nearTop && !roomRight);
+    labelEl.textContent = prefix ? `${prefix} ${domMeta.label}` : domMeta.label;
+    pctEl.textContent = `${domPct}%`;
+    if (prevId !== domId) {
+      const ringBg = ink === "#0b0d11" ? "rgba(11,13,17,0.16)" : "rgba(255,255,255,0.22)";
+      iconEl.innerHTML = faceSvg(domId, ringBg, ink);
+    }
+    return { id: domId, rect: [px, py, pw, ph] };
+  }
+
   // Main real-time UI update loop
   let lastCanvasDraw = 0;
 
@@ -2379,48 +2628,50 @@ window.__FACE_TRACK__ = /*__FACE_TRACK__*/null;
     });
     lastOrderKey = orderKey;
 
-    // Update face tracking overlay box (mapped to the object-fit:contain video rect, never black bars)
-    const face = sampleFace(t);
+    // Update face tracking overlay box(es) (mapped to the object-fit:contain video rect, never black bars)
     const stageW = videoShell.clientWidth;
     const stageH = videoShell.clientHeight;
-    if (face && stageW > 0 && stageH > 0) {
-      const vw = video.videoWidth || 0;
-      const vh = video.videoHeight || 0;
-      let ox = 0, oy = 0, rw = stageW, rh = stageH;
-      if (vw > 0 && vh > 0) {
-        const vr = vw / vh, sr = stageW / stageH;
-        if (vr > sr) { rh = stageW / vr; oy = (stageH - rh) / 2; }
-        else { rw = stageH * vr; ox = (stageW - rw) / 2; }
+    if (HAS_DUAL) {
+      const subA = DATA.subjects[0], subB = DATA.subjects[1];
+      const trkA = TRACK.subjects[0], trkB = TRACK.subjects[1];
+      const stA = sampleEmotion(t, subA.keyframes);
+      const stB = sampleEmotion(t, subB.keyframes);
+      const dIds = DIMS.map(d => d.id);
+      const intsA = normalizeInts(stA.scoresFloat, dIds);
+      const intsB = normalizeInts(stB.scoresFloat, dIds);
+      const topA = dIds.reduce((b, id) => (intsA[id] > intsA[b] ? id : b), dIds[0]);
+      const topB = dIds.reduce((b, id) => (intsB[id] > intsB[b] ? id : b), dIds[0]);
+      const fA = sampleFace(t, trkA.samples);
+      const fB = sampleFace(t, trkB.samples);
+      const colA = viewSubject === "dual" ? subA.color : domMeta.color;
+      const rA = placeFaceBox(faceBox, facePill, pillIcon, pillLabel, pillPct,
+        viewSubject === "B" ? null : fA, colA, "A", topA, DIM_MAP[topA], intsA[topA], lastPillId, stageW, stageH, false);
+      lastPillId = rA.id;
+      let forceBelowB = false;
+      if (rA.rect && fB && viewSubject === "dual") {
+        const dy = Math.abs((fB.box[1] - fA.box[1]) * stageH);
+        const dx = Math.abs((fB.box[0] - fA.box[0]) * stageW);
+        if (dy < 60 && dx < 160) forceBelowB = true;
       }
-      const [bx, by, bw, bh] = face.box;
-      const px = ox + bx * rw;
-      const py = oy + by * rh;
-      const pw = bw * rw;
-      const ph = bh * rh;
-      faceBox.style.transform = `translate3d(${px.toFixed(1)}px, ${py.toFixed(1)}px, 0)`;
-      faceBox.style.width = `${pw.toFixed(1)}px`;
-      faceBox.style.height = `${ph.toFixed(1)}px`;
-      faceBox.style.setProperty("--box-color", domMeta.color);
-      faceBox.style.setProperty("--box-ink", domInk);
-      faceBox.classList.add("visible");
-
-      // Position pill cleanly above the box; when too close to top edge, place to the right (or left if near right edge)
-      const nearTop = py < 44;
-      const roomRight = ox + rw - (px + pw) > 120 || stageW - (px + pw) > 120;
-      facePill.classList.toggle("below", false);
-      facePill.classList.toggle("side-right", nearTop && roomRight);
-      facePill.classList.toggle("side-left", nearTop && !roomRight);
-      pillLabel.textContent = domMeta.label;
-      pillPct.textContent = `${intScores[domId]}%`;
-      if (lastPillId !== domId) {
-        const ringBg = domInk === "#0b0d11" ? "rgba(11,13,17,0.16)" : "rgba(255,255,255,0.22)";
-        pillIcon.innerHTML = faceSvg(domId, ringBg, domInk);
-        lastPillId = domId;
+      const rB = placeFaceBox(faceBoxB, facePillB, pillIconB, pillLabelB, pillPctB,
+        viewSubject === "A" ? null : fB, subB.color, "B", topB, DIM_MAP[topB], intsB[topB], lastPillIdB, stageW, stageH, forceBelowB);
+      lastPillIdB = rB.id;
+      cuePose.textContent = describeYaw((viewSubject === "B" ? fB : fA) ? (viewSubject === "B" ? fB.yaw : fA.yaw) : 0, t);
+      if (viewSubject === "dual") {
+        const dKey = `${stA.kfIdx}:${stB.kfIdx}:${Math.round(t * 2)}`;
+        if (force || dKey !== lastDualCueKey) {
+          lastDualCueKey = dKey;
+          renderDualCard(subA, stA);
+          renderDualCard(subB, stB);
+        }
       }
-      cuePose.textContent = describeYaw(face.yaw, t);
     } else {
-      faceBox.classList.remove("visible");
-      cuePose.textContent = describeYaw(0, t);
+      faceBoxB.classList.remove("visible");
+      const face = sampleFace(t);
+      const rA = placeFaceBox(faceBox, facePill, pillIcon, pillLabel, pillPct,
+        face, domMeta.color, "", domId, domMeta, intScores[domId], lastPillId, stageW, stageH, false);
+      lastPillId = rA.id;
+      cuePose.textContent = describeYaw(face ? face.yaw : 0, t);
     }
 
     // Commentary & stage badge
@@ -2643,7 +2894,7 @@ window.__FACE_TRACK__ = /*__FACE_TRACK__*/null;
       : ((DIM_MAP[domId] && DIM_MAP[domId].valence < -0.25) ? -1
         : (domId in GROUP_EMO_POL ? GROUP_EMO_POL[domId] : 0));
     const isContrast = aPol !== 0 && vPol !== 0 && aPol !== vPol;
-    audioEmoBadge.textContent = isContrast ? `声学:${label} · 反差` : `声学:${label}`;
+    audioEmoBadge.textContent = isContrast ? `声学 ${label} · 反差` : `声学 ${label}`;
     audioEmoBadge.title = isContrast ? "原音频声学情绪与当前画面/语义主导情绪相反，可能是反讽、憋笑或强装镇定" : "来自 Realtime 模型内置原音频声学情绪识别";
     audioEmoBadge.classList.toggle("contrast", isContrast);
     audioEmoBadge.style.display = "inline-flex";
@@ -2754,6 +3005,7 @@ window.__FACE_TRACK__ = /*__FACE_TRACK__*/null;
   });
 
   // Initial render
+  initDualUI();
   updateUI(0, true);
 })();
 </script>

@@ -108,7 +108,12 @@
   .person span { position: absolute; left: 6px; bottom: 6px; font-size: 11px; background: rgba(11, 13, 17, .72); color: #fff; padding: 1px 6px; border-radius: 999px; }
   .person:hover { transform: translateY(-2px); }
   .person.selected { border-color: var(--ok); }
+  .person.selected-b { border-color: #38bdf8; }
   .person.partial { border-color: var(--warn); }
+  .slot-bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 6px; }
+  .slot-btn { padding: 5px 12px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface-2); color: var(--ink-2); font-size: 12px; font-weight: 600; cursor: pointer; }
+  .slot-btn.active-a { border-color: #4ade80; color: #4ade80; background: rgba(74, 222, 128, .12); }
+  .slot-btn.active-b { border-color: #38bdf8; color: #38bdf8; background: rgba(56, 189, 248, .12); }
   .strip { display: flex; gap: 4px; overflow-x: auto; padding: 4px 0; min-height: 64px; }
   .strip img { height: 56px; width: 56px; object-fit: cover; border-radius: 8px; flex: 0 0 auto; border: 1px solid var(--border); }
   .confirm-grid { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 16px; }
@@ -264,8 +269,13 @@
     <div id="jobError" class="error hidden"></div>
 
     <div id="selectPanel" class="card hidden">
-      <h3>① 选择要分析的人物</h3>
-      <p class="hint" style="margin:0">拖动进度条到人物清晰的一帧，<b>直接用鼠标把目标人物框起来</b>（框住头或上半身都行）；或点击右侧人物缩略图。某个镜头没自动认出来？切到那个镜头再框一次即可补上。</p>
+      <h3>① 选择要分析的人物（可选 1 位或双人 A/B）</h3>
+      <div class="slot-bar">
+        <button id="slotBtnA" class="slot-btn active-a" type="button">选人物 A（绿框）</button>
+        <button id="slotBtnB" class="slot-btn" type="button">选人物 B（蓝框·可选）</button>
+        <button id="btnClearB" class="btn mini hidden" type="button">清空 B</button>
+        <span class="hint">先点槽位，再框选画面或点右侧缩略图（双人模式建议用 Omni 模型）</span>
+      </div>
       <div class="select-grid">
         <div>
           <div class="video-wrap" id="videoWrap"><video id="selVideo" muted playsinline preload="auto"></video><canvas id="selCanvas"></canvas></div>
@@ -273,11 +283,11 @@
           <div class="shots" id="shotTabs"></div>
         </div>
         <div>
-          <div class="label">检测到的人物（点击选择）</div>
+          <div class="label">检测到的人物（点击填入当前槽位）</div>
           <div id="personList" class="persons"></div>
-          <div class="label" style="margin-top:10px">已选人物在各时刻的样子（确认跨镜头是同一人）</div>
+          <div class="label" style="margin-top:10px">已选人物 A（绿）/ B（蓝）</div>
           <div id="identityStrip" class="strip"><span class="hint">尚未选择</span></div>
-          <div class="row" style="margin-top:10px"><button id="btnResetSel" class="btn" type="button">重置选择</button><span id="selSummary" class="hint"></span></div>
+          <div class="row" style="margin-top:10px"><button id="btnResetSel" class="btn" type="button">重置全部</button><span id="selSummary" class="hint"></span></div>
         </div>
       </div>
     </div>
@@ -465,7 +475,7 @@
     const badge = $("keyBadge"); badge.textContent = cfg.llm.api_key ? "API Key 已就绪" : "未配置 API Key（可先模拟试跑）";
     badge.className = "badge " + (cfg.llm.api_key ? "ok" : "warn");
   }
-  let allJobs = [], storagePaths = null, savedPresets = null, comparePick = [];
+  let allJobs = [], storagePaths = null, savedPresets = null, comparePick = [], activeSlot = "A";
 
   function fmtSize(bytes) {
     bytes = Number(bytes || 0);
@@ -800,28 +810,56 @@
       b.addEventListener("click", () => { v.currentTime = Math.min(s.start + 0.15, s.end - 0.05); });
       tabs.appendChild(b);
     });
+    // slot buttons
+    const syncSlotUI = () => {
+      $("slotBtnA").className = "slot-btn" + (activeSlot === "A" ? " active-a" : "");
+      $("slotBtnB").className = "slot-btn" + (activeSlot === "B" ? " active-b" : "");
+      $("btnClearB").classList.toggle("hidden", !(j.selection_b && j.selection_b.length));
+    };
+    if (!$("slotBtnA").dataset.bound) {
+      $("slotBtnA").dataset.bound = "1";
+      $("slotBtnA").addEventListener("click", () => { activeSlot = "A"; syncSlotUI(); });
+      $("slotBtnB").addEventListener("click", () => { activeSlot = "B"; syncSlotUI(); });
+      $("btnClearB").addEventListener("click", async () => {
+        try { await api(`/api/jobs/${encodeURIComponent(job.id)}/select`, post({ slot: "B", tracks: [] })); activeSlot = "A"; await refreshJob(); }
+        catch (err) { toast(err.message, true); }
+      });
+    }
+    syncSlotUI();
     // persons
     const list = $("personList"); list.innerHTML = "";
     const sel = new Set(j.selection || []);
+    const selB = new Set(j.selection_b || []);
     for (const p of (j.persons || []).filter(p => !p.minor).slice(0, 12)) {
       const b = document.createElement("button"); b.type = "button"; b.className = "person";
-      const inside = p.tracks.filter(t => sel.has(t)).length;
-      if (inside === p.tracks.length && inside) b.classList.add("selected"); else if (inside) b.classList.add("partial");
-      b.innerHTML = `<img alt="" /><span>#${p.id} · ${p.span.toFixed(1)}s${p.shots.length > 1 ? ` · ${p.shots.length}镜头` : ""}</span>`;
+      const inA = p.tracks.filter(t => sel.has(t)).length;
+      const inB = p.tracks.filter(t => selB.has(t)).length;
+      let tag = `#${p.id} · ${p.span.toFixed(1)}s`;
+      if (inA === p.tracks.length && inA) { b.classList.add("selected"); tag = `A · #${p.id}`; }
+      else if (inB === p.tracks.length && inB) { b.classList.add("selected-b"); tag = `B · #${p.id}`; }
+      else if (inA || inB) b.classList.add("partial");
+      b.innerHTML = `<img alt="" /><span>${tag}</span>`;
       b.querySelector("img").src = p.thumb; b.title = `人物 #${p.id}：${p.span.toFixed(1)} 秒，${p.shots.length} 个镜头`;
-      b.addEventListener("click", async () => { await api(`/api/jobs/${encodeURIComponent(job.id)}/select`, post({ person_id: p.id })); await refreshJob(); });
+      b.addEventListener("click", async () => {
+        try {
+          await api(`/api/jobs/${encodeURIComponent(job.id)}/select`, post({ slot: activeSlot, person_id: p.id }));
+          await refreshJob();
+        } catch (err) { toast(err.message, true); }
+      });
       list.appendChild(b);
     }
     if (!(j.persons || []).some(p => !p.minor)) list.innerHTML = `<span class="hint">没有稳定的人物，直接在画面上框选</span>`;
     // identity strip + summary
     const strip = $("identityStrip"); strip.innerHTML = "";
-    const chosen = (j.persons || []).filter(p => p.tracks.some(t => sel.has(t)));
-    for (const p of chosen) for (const t of p.thumbs) { const img = document.createElement("img"); img.src = t; img.alt = ""; strip.appendChild(img); }
-    if (!chosen.length) { if (sel.size) strip.innerHTML = `<span class="hint">已框选 ${sel.size} 条轨迹（未归入已知人物）</span>`; else strip.innerHTML = `<span class="hint">尚未选择</span>`; }
+    const chosenA = (j.persons || []).filter(p => p.tracks.some(t => sel.has(t)));
+    const chosenB = (j.persons || []).filter(p => p.tracks.some(t => selB.has(t)));
+    for (const p of chosenA) for (const t of p.thumbs) { const img = document.createElement("img"); img.src = t; img.alt = "A"; img.style.borderColor = "#4ade80"; strip.appendChild(img); }
+    for (const p of chosenB) for (const t of p.thumbs) { const img = document.createElement("img"); img.src = t; img.alt = "B"; img.style.borderColor = "#38bdf8"; strip.appendChild(img); }
+    if (!chosenA.length && !chosenB.length) { if (sel.size || selB.size) strip.innerHTML = `<span class="hint">已框选轨迹（未归入已知人物）</span>`; else strip.innerHTML = `<span class="hint">尚未选择</span>`; }
     const kfMsg = (j.progress && j.progress.keyframes && j.progress.keyframes.message) || "";
     $("selSummary").textContent = j.status === "planning"
       ? `正在处理已选人物（${kfMsg || "规划关键帧中"}）…`
-      : (sel.size ? `已选 ${sel.size} 条轨迹，覆盖 ${(j.selected_shots || []).length} 个镜头` : "");
+      : (sel.size ? `A: ${sel.size} 轨迹${selB.size ? ` · B: ${selB.size} 轨迹（双人同屏）` : ""}` : "");
     ensureDetections().then(drawOverlay);
   }
   function post(body) { return { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }; }
@@ -842,9 +880,9 @@
     const v = $("selVideo"); const t = v.currentTime; drag = null; drawOverlay();
     if (rect[2] < 0.015 || rect[3] < 0.015) return;
     try {
-      const r = await api(`/api/jobs/${encodeURIComponent(job.id)}/select`, post({ t, rect }));
+      const r = await api(`/api/jobs/${encodeURIComponent(job.id)}/select`, post({ slot: activeSlot, t, rect }));
       if (r.match && !r.match.matched) toast(r.match.reason || "没有框到人脸", true);
-      else toast(`已选中人物${r.person ? " #" + r.person : ""}（${r.match && r.match.how === "inside" ? "框住了上半身" : "框中人脸"}）`);
+      else toast(`已选人物 ${activeSlot}${r.person ? " #" + r.person : ""}（${r.match && r.match.how === "inside" ? "框住了上半身" : "框中人脸"}）`);
       await refreshJob();
     } catch (err) { toast(err.message, true); }
   }
@@ -856,19 +894,23 @@
     if (c.width !== Math.round(W * dpr) || c.height !== Math.round(H * dpr)) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); }
     const ctx = c.getContext("2d"); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
     const sel = new Set(job.selection || []);
+    const selB = new Set(job.selection_b || []);
     let row = null;
     if (detections.length) {
       const t = v.currentTime; row = detections[0];
       for (const d of detections) { if (Math.abs(d[0] - t) < Math.abs(row[0] - t)) row = d; }
     }
     if (row) for (const d of row[1]) {
-      const chosen = sel.has(d[6]);
+      const isA = sel.has(d[6]);
+      const isB = selB.has(d[6]);
       const [cx, cy, w, h] = d;
-      ctx.lineWidth = chosen ? 3 : 1.5; ctx.strokeStyle = chosen ? "#4ade80" : "rgba(241,245,249,0.55)"; ctx.fillStyle = chosen ? "rgba(74,222,128,0.12)" : "rgba(241,245,249,0.04)";
+      ctx.lineWidth = (isA || isB) ? 3 : 1.5;
+      ctx.strokeStyle = isA ? "#4ade80" : (isB ? "#38bdf8" : "rgba(241,245,249,0.55)");
+      ctx.fillStyle = isA ? "rgba(74,222,128,0.12)" : (isB ? "rgba(56,189,248,0.12)" : "rgba(241,245,249,0.04)");
       const x = (cx - w / 2) * W, y = (cy - h / 2) * H;
       ctx.fillRect(x, y, w * W, h * H); ctx.strokeRect(x, y, w * W, h * H);
-      ctx.font = "11px system-ui"; ctx.fillStyle = chosen ? "#4ade80" : "rgba(241,245,249,0.8)";
-      ctx.fillText(chosen ? "已选" : `#${personLabel(d[6])}`, x + 3, Math.max(11, y - 4));
+      ctx.font = "11px system-ui"; ctx.fillStyle = isA ? "#4ade80" : (isB ? "#38bdf8" : "rgba(241,245,249,0.8)");
+      ctx.fillText(isA ? "A" : (isB ? "B" : `#${personLabel(d[6])}`), x + 3, Math.max(11, y - 4));
     }
     if (drag) {
       const x = drag.x0 * W, y = drag.y0 * H, w = (drag.x1 - drag.x0) * W, h = (drag.y1 - drag.y0) * H;
@@ -889,9 +931,10 @@
     }
     $("kfCount").textContent = j.keyframes ? j.keyframes.length : "…";
     const n = j.keyframes ? j.keyframes.length : 0;
+    const isDual = !!(j.selection_b && j.selection_b.length);
     const isRt = ($("model").value || "").toLowerCase().includes("realtime");
     const isOmni = ($("audioMode").value === "on") || ($("audioMode").value === "auto" && ($("model").value || "").toLowerCase().includes("omni"));
-    $("calls").textContent = n ? (isRt ? `${Math.ceil(n / 6) + 1}（Realtime WS 音视频滑窗）` : (isOmni ? `${Math.ceil(n / 6) + 1}（原音频滑窗）` : n + 1)) : "–";
+    $("calls").textContent = n ? (isDual && isOmni ? `${Math.ceil(n / 6) + 1}（双人 A/B 同窗）` : (isDual ? `${n * 2 + 1}（非Omni双轮）` : (isRt ? `${Math.ceil(n / 6) + 1}（Realtime WS 音视频滑窗）` : (isOmni ? `${Math.ceil(n / 6) + 1}（原音频滑窗）` : n + 1)))) : "–";
     $("imgs").textContent = n ? (isOmni ? `${n}（每帧1张+音频）` : `${n * 2 + 1}`) : "–";
     if (j.asr && !$("transcript").dataset.dirty) {
       const segs = j.asr.segments || [];

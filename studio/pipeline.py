@@ -157,40 +157,79 @@ def auto_selection(faces):
     return list(persons[0]["tracks"]) if persons else []
 
 
-def apply_selection(job, faces, track_ids, cfg, progress=_noop):
+def apply_selection(job, faces, track_ids, cfg, progress=_noop, track_ids_b=None):
     track = tracking.build_subject_track(faces, track_ids, cfg)
+    if track_ids_b:
+        track_b = tracking.build_subject_track(faces, track_ids_b, cfg)
+        track["subjects"] = [
+            {
+                "id": "A", "label": "人物 A", "color": "#4ade80",
+                "tracks": list(track_ids),
+                "samples": track["samples"], "motion": track["motion"],
+            },
+            {
+                "id": "B", "label": "人物 B", "color": "#38bdf8",
+                "tracks": list(track_ids_b),
+                "samples": track_b["samples"], "motion": track_b["motion"],
+            },
+        ]
+        n_a = sum(1 for s in track["samples"] if s[1])
+        n_b = sum(1 for s in track_b["samples"] if s[1])
+        progress("select", 1.0, f"双主角轨迹：A {n_a} 帧 · B {n_b} 帧")
+    else:
+        progress("select", 1.0, f"主角轨迹 {sum(1 for s in track['samples'] if s[1])} 帧")
     job.save("track.json", track, compact=True)
-    progress("select", 1.0, f"主角轨迹 {sum(1 for s in track['samples'] if s[1])} 帧")
     return track
+
+
+def _ensure_expr(job, sub_track, track_keys, cfg, progress, should_stop, label="", p0=0.05, p1=0.30):
+    if sub_track.get("expr") or not cfg.get("features", {}).get("expression", True):
+        return True
+    key = ",".join(map(str, sorted(track_keys or [])))
+    cache = job.load("expr_cache.json", {}) or {}
+    if key and key in cache:
+        sub_track["expr"] = cache[key]
+        progress("keyframes", p0, f"本地表情识别{label}（复用上次结果）")
+        return True
+    progress("keyframes", p0, f"本地表情识别{label}（FER+）…")
+    expr = features.expression_pass(
+        job.video, sub_track, probe.video_meta(job.video),
+        progress=lambda _s, p, m: progress("keyframes", p0 + (p1 - p0) * p, m),
+        should_stop=should_stop)
+    if expr is None:
+        return False
+    sub_track["expr"] = expr
+    if key and sub_track["expr"]:
+        cache[key] = sub_track["expr"]
+        job.save("expr_cache.json", cache, compact=True)
+    return True
 
 
 # ------------------------------------------------------------------- keyframes / LLM
 def plan_keyframes(job, faces, track, transcript, cfg, progress=_noop, should_stop=None):
-    if not track.get("expr") and cfg.get("features", {}).get("expression", True):
-        # Re-selecting the same person later reuses the pass: it is ~0.2 s per second of video.
-        key = ",".join(map(str, sorted((track.get("subject") or {}).get("tracks") or [])))
-        cache = job.load("expr_cache.json", {}) or {}
-        if key and key in cache:
-            track["expr"] = cache[key]
-            progress("keyframes", 0.05, "本地表情识别（复用上次结果）")
-        else:
-            progress("keyframes", 0.05, "本地表情识别（FER+）…")
-            expr = features.expression_pass(
-                job.video, track, probe.video_meta(job.video),
-                progress=lambda _s, p, m: progress("keyframes", 0.05 + 0.25 * p, m),
-                should_stop=should_stop)
-            if expr is None:
-                return None
-            track["expr"] = expr
-            if key and track["expr"]:
-                cache[key] = track["expr"]
-                job.save("expr_cache.json", cache, compact=True)
-        if should_stop and should_stop():
+    subjects = track.get("subjects") or []
+    is_dual = len(subjects) >= 2
+    keys_a = (subjects[0].get("tracks") if is_dual else None) or (track.get("subject") or {}).get("tracks") or []
+    if not _ensure_expr(job, track, keys_a, cfg, progress, should_stop, " A" if is_dual else "", 0.05, 0.22 if is_dual else 0.30):
+        return None
+    extra_track = None
+    if is_dual:
+        subjects[0]["expr"] = track.get("expr") or []
+        sub_b = subjects[1]
+        extra_track = {
+            "duration": track["duration"], "outro_start": track["outro_start"],
+            "cuts": track.get("cuts") or [], "samples": sub_b.get("samples") or [],
+            "motion": sub_b.get("motion") or [], "expr": sub_b.get("expr") or [],
+        }
+        if not _ensure_expr(job, extra_track, sub_b.get("tracks") or [], cfg, progress, should_stop, " B", 0.22, 0.35):
             return None
-        job.save("track.json", track, compact=True)
+        sub_b["expr"] = extra_track.get("expr") or []
     if should_stop and should_stop():
         return None
-    kfs = keyframes.select_keyframes(faces, track, transcript, cfg)
+    job.save("track.json", track, compact=True)
+    if should_stop and should_stop():
+        return None
+    kfs = keyframes.select_keyframes(faces, track, transcript, cfg, extra_track=extra_track)
     kfs = keyframes.pack_context(job.video, job.dir, kfs, track, transcript, faces, cfg, progress, should_stop=should_stop)
     if kfs is None or (should_stop and should_stop()):
         return None
@@ -201,10 +240,51 @@ def plan_keyframes(job, faces, track, transcript, cfg, progress=_noop, should_st
 
 def stage_b(job, faces, track, transcript, kfs, cfg, progress=_noop, mock=False, should_stop=None):
     analyzer = MockAnalyzer(cfg, job_dir=job.dir, should_stop=should_stop) if mock else Analyzer(cfg, job_dir=job.dir, should_stop=should_stop)
+    subjects = track.get("subjects") or []
+    is_dual = len(subjects) >= 2
+    track_b = None
+    if is_dual:
+        sub_b = subjects[1]
+        track_b = {
+            "duration": track["duration"], "outro_start": track["outro_start"],
+            "cuts": track.get("cuts") or [], "samples": sub_b.get("samples") or [],
+        }
     for kf in kfs:
         kf["_box"] = (keyframes.sample_track(track, kf["t"]) or (None, 0))[0]
+        if track_b is not None:
+            kf["_box_b"] = (keyframes.sample_track(track_b, kf["t"]) or (None, 0))[0]
     calibrated = 0
-    if not mock and hasattr(analyzer, "is_omni") and analyzer.is_omni():
+    results_b = None
+    if is_dual and not mock and hasattr(analyzer, "is_omni") and analyzer.is_omni():
+        results, results_b = analyzer.run_omni_dual_keyframes(job.video, kfs, faces, progress)
+        global_info = analyzer.run_omni_dual_global(faces, kfs, results, results_b, transcript, progress)
+        job.save("global.json", global_info)
+    elif is_dual and mock:
+        global_info = analyzer.run_global(faces, transcript, progress)
+        job.save("global.json", global_info)
+        results = analyzer.run_keyframes(kfs, global_info, progress)
+        # Deterministic contrast mock for B so dual UI works cleanly offline.
+        results_b = []
+        for idx, r in enumerate(results):
+            if not r:
+                results_b.append(None)
+                continue
+            alt = {"disdain": 60, "helpless": 30, "calm": 10} if idx % 2 == 0 else {"amused": 60, "proud": 25, "calm": 15}
+            results_b.append({
+                **r, "scores": emotion_builder.dimensions.normalize_100(alt),
+                "drama": max(15, min(95, int(r.get("drama", 40)) + (12 if idx % 2 == 0 else -10))),
+                "comment": f"B 视角：{'一脸嫌弃接梗' if idx % 2 == 0 else '被逗笑附和'}",
+            })
+    elif is_dual:
+        # Non-Omni dual fallback: run A then B sequentially so dual output still works cleanly.
+        global_info = analyzer.run_global(faces, transcript, progress)
+        job.save("global.json", global_info)
+        progress("llm", 0.08, "非 Omni 模型双人分析：第 1 轮标注人物 A…")
+        results = analyzer.run_keyframes(kfs, global_info, progress)
+        progress("llm", 0.52, "非 Omni 模型双人分析：第 2 轮标注人物 B…")
+        kfs_b = [{**kf, "_box": kf.get("_box_b")} for kf in kfs]
+        results_b = analyzer.run_keyframes(kfs_b, global_info, progress)
+    elif not mock and hasattr(analyzer, "is_omni") and analyzer.is_omni():
         results = analyzer.run_omni_keyframes(job.video, kfs, faces, progress)
         global_info = analyzer.run_omni_global(faces, kfs, results, transcript, progress)
         job.save("global.json", global_info)
@@ -215,13 +295,16 @@ def stage_b(job, faces, track, transcript, kfs, cfg, progress=_noop, mock=False,
         if hasattr(analyzer, "calibrate_keyframes"):
             calibrated = analyzer.calibrate_keyframes(kfs, results, global_info, progress)
     job.save("raw_keyframes.json", results)
+    if results_b is not None:
+        job.save("raw_keyframes_b.json", results_b)
     if analyzer.errors:
         job.save("llm_errors.json", analyzer.errors)
     usage = getattr(analyzer.client, "usage_log", None)
     if usage is not None:
         job.save("usage.json", usage)
     ok_count = sum(1 for r in results if r and r.get("scores"))
-    if not mock and kfs and ok_count == 0:
+    ok_b = sum(1 for r in (results_b or []) if r and r.get("scores"))
+    if not mock and kfs and ok_count == 0 and ok_b == 0:
         model = cfg["llm"].get("model", "")
         detail = analyzer.error_summary() or "大模型未返回有效情绪标注"
         raise LLMError(f"大模型调用命中 0/{len(kfs)} 帧（模型：{model}）：{detail}{_model_hint(model)}")
@@ -230,11 +313,15 @@ def stage_b(job, faces, track, transcript, kfs, cfg, progress=_noop, mock=False,
     rt_asr = getattr(analyzer, "omni_asr", None)
     if rt_asr:
         meta["realtime_asr"] = rt_asr
-    emotion = emotion_builder.build(kfs, results, global_info, faces, cfg, meta=meta)
+    if results_b is not None:
+        emotion = emotion_builder.build_dual(kfs, results, results_b, global_info, faces, cfg, meta=meta)
+    else:
+        emotion = emotion_builder.build(kfs, results, global_info, faces, cfg, meta=meta)
     job.save("emotion_data.json", emotion)
     low = emotion["meta"]["low_confidence"]
     why = f"（{analyzer.error_summary()}）" if analyzer.errors else ""
-    progress("llm", 1.0, f"情绪标注完成：{len(emotion['keyframes'])} 个关键帧" + (f"，{low} 个为推断{why}" if low else ""))
+    tag = "（双人 A/B）" if results_b is not None else ""
+    progress("llm", 1.0, f"情绪标注完成{tag}：{len(emotion['keyframes'])} 个关键帧" + (f"，{low} 个为推断{why}" if low else ""))
     return emotion
 
 

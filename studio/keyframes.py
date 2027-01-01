@@ -79,7 +79,7 @@ def _expr_change_curve(track, ts):
     return np.sum(np.abs(after - before), axis=1)
 
 
-def select_keyframes(faces, track, asr, cfg):
+def select_keyframes(faces, track, asr, cfg, extra_track=None):
     kf_cfg = cfg["keyframes"]
     duration = faces["duration"]
     content_end = min(faces["outro_start"], duration)
@@ -92,13 +92,21 @@ def select_keyframes(faces, track, asr, cfg):
     a_raw = np.array([audio_z(t) for t in ts], dtype=np.float64)
     m_raw = _z([motion(t) for t in ts])
     a = np.clip(a_raw, 0, 3)
-    m = np.clip(m_raw, 0, 3)
     speech = np.array([1.0 if segment_at(asr, t) is not None else 0.0 for t in ts])
     face = np.array([1.0 if sample_track(track, float(t)) else 0.0 for t in ts])
-    interest = 1.15 * a + 0.8 * m + 2.5 * speech + 0.6 * face
-    # Local expression recognition (when available): expressive faces make better stills.
     expr = _lookup([(tt, 1.0 - p[0]) for tt, p in track.get("expr") or []])
-    interest = interest + 1.2 * np.clip([expr(t) for t in ts], 0, 1)
+    expr_vals = np.clip([expr(t) for t in ts], 0, 1)
+    de = _expr_change_curve(track, ts)
+    if extra_track:
+        motion_b = _lookup(extra_track.get("motion") or [])
+        m_raw = np.maximum(m_raw, _z([motion_b(t) for t in ts]))
+        face_b = np.array([1.0 if sample_track(extra_track, float(t)) else 0.0 for t in ts])
+        face = np.maximum(face, face_b)
+        expr_b = _lookup([(tt, 1.0 - p[0]) for tt, p in extra_track.get("expr") or []])
+        expr_vals = np.maximum(expr_vals, np.clip([expr_b(t) for t in ts], 0, 1))
+        de = np.maximum(de, _expr_change_curve(extra_track, ts))
+    m = np.clip(m_raw, 0, 3)
+    interest = 1.15 * a + 0.8 * m + 2.5 * speech + 0.6 * face + 1.2 * expr_vals
 
     # Emotional change-point curve: loudness jump + motion jolt + FER+ distribution jump + speech onset.
     win = max(1, int(round(0.3 / RES)))
@@ -109,7 +117,6 @@ def select_keyframes(faces, track, asr, cfg):
         da[win:-win] = np.abs(a_raw[2 * win:] - a_raw[:-2 * win])
         dm[win:-win] = np.abs(m_raw[2 * win:] - m_raw[:-2 * win])
         ds[win:-win] = np.maximum(0.0, speech[2 * win:] - speech[:-2 * win])
-    de = _expr_change_curve(track, ts)
     change = 0.9 * np.clip(da, 0, 3) + 0.7 * np.clip(dm, 0, 3) + 2.2 * np.clip(de, 0, 2) + 1.2 * ds
 
     cuts = [c for c in faces["cuts"] if 0.3 < c < content_end - 0.6]

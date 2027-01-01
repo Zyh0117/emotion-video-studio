@@ -140,6 +140,7 @@ class _JobRun:
         self.track = None
         self.keyframes = None
         self.selection = []
+        self.selection_b = []
         self.result = None
         self.usage = None
         self.created = time.time()
@@ -237,8 +238,11 @@ class _JobRun:
             "asr": {"provider": a.get("provider"), "model": a.get("model"), "text": a.get("text", ""),
                     "segments": a.get("segments", []), "error": a.get("error")} if a else None,
             "selection": list(self.selection),
+            "selection_b": list(self.selection_b),
             "selected_persons": [p["id"] for p in persons if set(p["tracks"]) <= set(self.selection)],
+            "selected_persons_b": [p["id"] for p in persons if set(p["tracks"]) <= set(self.selection_b) and self.selection_b],
             "selected_shots": sorted({t["shot"] for t in f.get("tracks", []) if t["id"] in set(self.selection)}),
+            "selected_shots_b": sorted({t["shot"] for t in f.get("tracks", []) if t["id"] in set(self.selection_b)}),
             "track_frames": sum(1 for s in self.track["samples"] if s[1]) if self.track else 0,
             "keyframes": ([{"idx": k["idx"], "t": k["t"], "why": k["why"], "thumb": f"/jobs/{self.job.id}/{k['thumb']}" if k.get("thumb") else None}
                           for k in self.keyframes] if self.keyframes else None),
@@ -313,9 +317,11 @@ def _run_plan(run, next_status, seq=None):
             return
         try:
             sel = list(run.selection)
-            run.set_status("planning", note="正在生成主角轨迹与关键帧…")
-            run.report("select", 0.8, "生成主角轨迹…")
-            track = pipeline.apply_selection(run.job, run.faces, sel, run.cfg, progress=run.report)
+            sel_b = list(run.selection_b)
+            run.set_status("planning", note="正在生成双主角轨迹与关键帧…" if sel_b else "正在生成主角轨迹与关键帧…")
+            run.report("select", 0.8, "生成双主角轨迹…" if sel_b else "生成主角轨迹…")
+            track = pipeline.apply_selection(run.job, run.faces, sel, run.cfg, progress=run.report,
+                                             track_ids_b=sel_b if sel_b else None)
             if stop_fn():
                 if run.cancel_event.is_set() and seq == run._plan_seq:
                     run.set_status("awaiting_selection", note="已停止规划")
@@ -456,6 +462,13 @@ class Handler(BaseHTTPRequestHandler):
                 run.faces = run.job.load("faces.json")
                 run.asr = run.job.load("asr.json")
                 run.track = run.job.load("track.json")
+                sel_saved = run.job.load("selection.json")
+                if isinstance(sel_saved, dict):
+                    run.selection = [int(t) for t in (sel_saved.get("a") or [])]
+                    run.selection_b = [int(t) for t in (sel_saved.get("b") or [])]
+                elif run.track and isinstance(run.track.get("subjects"), list) and len(run.track["subjects"]) >= 2:
+                    run.selection = [int(t) for t in (run.track["subjects"][0].get("tracks") or [])]
+                    run.selection_b = [int(t) for t in (run.track["subjects"][1].get("tracks") or [])]
                 run.keyframes = run.job.load("keyframes.json")
                 run.usage = pipeline.usage_summary(run.job) if run.job.path("usage.json").exists() else None
                 if run.faces:
@@ -820,29 +833,46 @@ class Handler(BaseHTTPRequestHandler):
     def _select(self, run, body):
         if not run.faces:
             return self._json({"ok": False, "error": "人脸检测尚未完成"})
-        resp = {"ok": True}
+        slot = str(body.get("slot") or "A").upper()
+        if slot not in ("A", "B"):
+            slot = "A"
+        resp = {"ok": True, "slot": slot}
+        cur_sel = run.selection_b if slot == "B" else run.selection
+        new_sel = None
         if body.get("person_id") is not None:
-            run.selection = pipeline.selection_from_person(run.faces, body["person_id"])
+            new_sel = pipeline.selection_from_person(run.faces, body["person_id"])
             resp["person"] = int(body["person_id"])
         elif body.get("tracks") is not None:
-            run.selection = [int(t) for t in body["tracks"] if any(tr["id"] == int(t) for tr in run.faces["tracks"])]
+            new_sel = [int(t) for t in body["tracks"] if any(tr["id"] == int(t) for tr in run.faces["tracks"])]
+            if slot == "A" and not new_sel:
+                run.selection_b = []
         elif body.get("rect") and body.get("t") is not None:
             m = pipeline.match_box(run.faces, float(body["t"]), [float(v) for v in body["rect"]])
             resp["match"] = m
             if m.get("matched"):
                 tid = m["track"]
-                # A box selects the *person*: every track the clusterer linked to this face, in every shot.
                 person = pipeline.person_of_track(run.faces, tid)
                 cluster = list(person["tracks"]) if person else [tid]
                 shots_of = {tr["shot"] for tr in run.faces["tracks"] if tr["id"] in set(cluster)}
-                sel_shots = {tr["shot"] for tr in run.faces["tracks"] if tr["id"] in set(run.selection)}
+                sel_shots = {tr["shot"] for tr in run.faces["tracks"] if tr["id"] in set(cur_sel)}
                 if shots_of <= sel_shots:
-                    run.selection = sorted(cluster)            # same shots already covered -> the user switched person
+                    new_sel = sorted(cluster)
                 else:
-                    run.selection = sorted(set(run.selection) | set(cluster))   # new shots -> extend (补选)
+                    new_sel = sorted(set(cur_sel) | set(cluster))
                 resp["person"] = person["id"] if person else None
         else:
             return self._json({"ok": False, "error": "缺少选择参数"})
+        if new_sel is not None:
+            other = set(run.selection if slot == "B" else run.selection_b)
+            if slot == "B" and new_sel and other and set(new_sel) == other:
+                return self._json({"ok": False, "error": "人物 B 不能与人物 A 相同，请另选他人"})
+            if slot == "A" and new_sel and other and set(new_sel) == other:
+                run.selection_b = []
+            if slot == "B":
+                run.selection_b = new_sel
+            else:
+                run.selection = new_sel
+        run.job.save("selection.json", {"a": list(run.selection), "b": list(run.selection_b)})
         run._plan_seq += 1
         seq = run._plan_seq
         run.track, run.keyframes = None, None
@@ -852,8 +882,12 @@ class Handler(BaseHTTPRequestHandler):
             _spawn(_run_plan, run, "awaiting_confirm", seq)
         else:
             run.report("select", 0.5, "已选定人物，等待语音转写完成后继续…")
-        resp.update({"selection": list(run.selection),
-                     "selected_persons": [p["id"] for p in run.persons() if set(p["tracks"]) <= set(run.selection)]})
+        resp.update({
+            "selection": list(run.selection),
+            "selection_b": list(run.selection_b),
+            "selected_persons": [p["id"] for p in run.persons() if set(p["tracks"]) <= set(run.selection)],
+            "selected_persons_b": [p["id"] for p in run.persons() if set(p["tracks"]) <= set(run.selection_b) and run.selection_b],
+        })
         return self._json(resp)
 
     def _transcript(self, run, body):
